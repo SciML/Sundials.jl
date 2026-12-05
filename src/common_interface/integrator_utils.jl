@@ -301,6 +301,7 @@ function DiffEqBase.reinit!(
         tf = integrator.sol.prob.tspan[2],
         erase_sol = true,
         tstops = integrator.opts.tstops_cache,
+        d_discontinuities = integrator.opts.d_discontinuities_cache,
         saveat = integrator.opts.saveat_cache,
         reinit_callbacks = true, initialize_save = true,
         reinit_retcode = true,
@@ -323,7 +324,7 @@ function DiffEqBase.reinit!(
 
     tstops_internal,
         saveat_internal = tstop_saveat_disc_handling(
-        tstops, saveat, tdir,
+        tstops, d_discontinuities, saveat, tdir,
         tspan,
         eltype(integrator.t)
     )

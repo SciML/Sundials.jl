@@ -45,9 +45,19 @@ sol = solve(prob, CVODE_Adams(); saveat = saveat, save_everystep = false)
 
 @test sol.t == saveat
 
-for tstops in [0.9, [0.9]]
+for tstops in (0.9, [0.9], (0.9,))
     local sol = solve(prob, CVODE_Adams(); tstops)
     @test 0.9 ∈ sol.t
+end
+
+for d_discontinuities in (0.9, [0.9], (0.9,))
+    local sol = solve(prob, CVODE_Adams(); d_discontinuities)
+    @test 0.9 ∈ sol.t
+    local integrator = init(prob, CVODE_Adams(); d_discontinuities)
+    reinit!(integrator; tstops = [0.5])
+    solve!(integrator)
+    @test 0.5 ∈ integrator.sol.t
+    @test 0.9 ∈ integrator.sol.t
 end
 
 sol = solve(prob, CVODE_Adams())

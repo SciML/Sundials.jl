@@ -223,7 +223,6 @@ function SciMLBase.__init(
     progress &&
         Logging.@logmsg(Logging.LogLevel(-1), progress_name, _id = progress_id, progress = 0)
 
-    tstops = vcat(tstops, d_discontinuities)
     callbacks_internal = DiffEqBase.CallbackSet(callback)
 
     max_len_cb = DiffEqBase.max_vector_callback_length(callbacks_internal)
@@ -240,7 +239,7 @@ function SciMLBase.__init(
 
     tstops_internal,
         saveat_internal = tstop_saveat_disc_handling(
-        tstops, saveat, tdir,
+        tstops, d_discontinuities, saveat, tdir,
         tspan, tType
     )
 
@@ -519,7 +518,7 @@ function SciMLBase.__init(
     opts = DEOptions(
         saveat_internal,
         tstops_internal,
-        saveat, tstops, save_start,
+        saveat, tstops, d_discontinuities, save_start,
         save_everystep, save_idxs,
         dense,
         timeseries_errors,
@@ -644,7 +643,6 @@ function SciMLBase.__init(
     progress &&
         Logging.@logmsg(Logging.LogLevel(-1), progress_name, _id = progress_id, progress = 0)
 
-    tstops = vcat(tstops, d_discontinuities)
     callbacks_internal = DiffEqBase.CallbackSet(callback)
 
     max_len_cb = DiffEqBase.max_vector_callback_length(callbacks_internal)
@@ -661,7 +659,7 @@ function SciMLBase.__init(
 
     tstops_internal,
         saveat_internal = tstop_saveat_disc_handling(
-        tstops, saveat, tdir,
+        tstops, d_discontinuities, saveat, tdir,
         tspan, tType
     )
 
@@ -1114,7 +1112,7 @@ function SciMLBase.__init(
     opts = DEOptions(
         saveat_internal,
         tstops_internal,
-        saveat, tstops, save_start,
+        saveat, tstops, d_discontinuities, save_start,
         save_everystep, save_idxs,
         dense,
         timeseries_errors,
@@ -1174,7 +1172,7 @@ function SciMLBase.__init(
     return integrator
 end # function solve
 
-function tstop_saveat_disc_handling(tstops, saveat, tdir, tspan, tType)
+function tstop_saveat_disc_handling(tstops, d_discontinuities, saveat, tdir, tspan, tType)
     tstops_internal = DataStructures.BinaryMinHeap{tType}()
     saveat_internal = DataStructures.BinaryMinHeap{tType}()
 
@@ -1183,6 +1181,10 @@ function tstop_saveat_disc_handling(tstops, saveat, tdir, tspan, tType)
     tdir_tf = tdir * tf
 
     for t in tstops
+        tdir_t = tdir * t
+        tdir_t0 < tdir_t ≤ tdir_tf && push!(tstops_internal, tdir_t)
+    end
+    for t in d_discontinuities
         tdir_t = tdir * t
         tdir_t0 < tdir_t ≤ tdir_tf && push!(tstops_internal, tdir_t)
     end
@@ -1265,7 +1267,6 @@ function SciMLBase.__init(
     progress &&
         Logging.@logmsg(Logging.LogLevel(-1), progress_name, _id = progress_id, progress = 0)
 
-    tstops = vcat(tstops, d_discontinuities)
     callbacks_internal = DiffEqBase.CallbackSet(callback)
 
     max_len_cb = DiffEqBase.max_vector_callback_length(callbacks_internal)
@@ -1282,7 +1283,7 @@ function SciMLBase.__init(
 
     tstops_internal,
         saveat_internal = tstop_saveat_disc_handling(
-        tstops, saveat, tdir,
+        tstops, d_discontinuities, saveat, tdir,
         tspan, tType
     )
     @assert size(prob.u0) == size(prob.du0)
@@ -1526,7 +1527,7 @@ function SciMLBase.__init(
     opts = DEOptions(
         saveat_internal,
         tstops_internal,
-        saveat, tstops, save_start,
+        saveat, tstops, d_discontinuities, save_start,
         save_everystep, save_idxs,
         dense,
         timeseries_errors,

@@ -83,13 +83,15 @@ sol = solve(prob, IDA(); saveat = saveat, save_everystep = true)
 @test sol.t != saveat
 @test intersect(sol.t, saveat) == saveat
 @info "IDA with tstops"
-for tstops in [0.9, [0.9]]
+for tstops in (0.9, [0.9], (0.9,))
     local sol = solve(prob, IDA(); tstops)
     @test 0.9 ∈ sol.t
 end
 
-sol = solve(prob, IDA(); d_discontinuities = [0.9])
-@test 0.9 ∈ sol.t
+for d_discontinuities in (0.9, [0.9], (0.9,))
+    local sol = solve(prob, IDA(); d_discontinuities)
+    @test 0.9 ∈ sol.t
+end
 
 @test solve(prob, IDA(); save_idxs = 1).u isa Vector{Float64}
 
