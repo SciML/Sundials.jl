@@ -40,3 +40,39 @@ prob = ODEProblem(f_terminate, [-1.0], (0.0, 1.0)) # negative initial condition 
 integrator = init(prob, CVODE_BDF(); callback = terminate_if_u_pos)
 sol3 = solve!(integrator)
 @test sol3.retcode == ReturnCode.Success
+
+# Changes made between steps and flagged with `derivative_discontinuity!` restart the solver
+using Sundials: SciMLBase
+function f_rate!(du, u, p, t)
+    du[1] = -u[1] + p[1]
+    return nothing
+end
+@testset "derivative_discontinuity! between steps: $label" for (label, alg) in (
+        ("CVODE_BDF", CVODE_BDF()), ("CVODE_Adams", CVODE_Adams()),
+        ("ARKODE implicit", ARKODE()), ("ARKODE explicit", ARKODE(Sundials.Explicit())),
+    )
+    # The rate drops from 2 to 0 at t = 4
+    prob = ODEProblem(f_rate!, [0.0], (0.0, 8.0), [2.0])
+    integrator = init(prob, alg; abstol = 1.0e-10, reltol = 1.0e-10, tstops = [4.0])
+    while integrator.t < 4.0
+        step!(integrator)
+    end
+    integrator.p[1] = 0.0
+    SciMLBase.derivative_discontinuity!(integrator, true)
+    solve!(integrator)
+    @test integrator.sol.retcode == ReturnCode.Success
+    @test integrator.u[1] ≈ 2 * (1 - exp(-4)) * exp(-4) rtol = 1.0e-6
+
+    # A bolus of 10 at t = 4, followed by `step!` instead of `solve!`
+    prob = ODEProblem(f_rate!, [0.0], (0.0, 8.0), [2.0])
+    integrator = init(prob, alg; abstol = 1.0e-10, reltol = 1.0e-10, tstops = [4.0, 8.0])
+    while integrator.t < 4.0
+        step!(integrator)
+    end
+    integrator.u[1] += 10
+    SciMLBase.derivative_discontinuity!(integrator, true)
+    while integrator.t < 8.0
+        step!(integrator)
+    end
+    @test integrator.u[1] ≈ 2 + (2 * (1 - exp(-4)) + 8) * exp(-4) rtol = 1.0e-6
+end

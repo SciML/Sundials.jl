@@ -1,3 +1,13 @@
+# Pass changes of `u` or of the right-hand side that were made between steps and flagged with
+# `derivative_discontinuity!` (or `u_modified!`) to the solver before it takes the next step
+function handle_pending_modifications!(integrator::AbstractSundialsIntegrator)
+    if integrator.u_modified
+        handle_callback_modifiers!(integrator)
+        integrator.u_modified = false
+    end
+    return nothing
+end
+
 function handle_callbacks!(integrator)
     discrete_callbacks = integrator.opts.callback.discrete_callbacks
     continuous_callbacks = integrator.opts.callback.continuous_callbacks
