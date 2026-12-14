@@ -1801,6 +1801,7 @@ function DiffEqBase.solve!(
     )
     uType = eltype(integrator.sol.u)
     iters = Ref(Clong(-1))
+    handle_pending_modifications!(integrator)
     while !isempty(integrator.opts.tstops)
         # The call to first is an overload of Base.first implemented in DataStructures
         while integrator.tdir * integrator.t < first(integrator.opts.tstops)
