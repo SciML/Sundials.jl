@@ -110,6 +110,9 @@ end
     @safetestset "Iterator" begin
         include("common_interface/iterators.jl")
     end
+    @safetestset "Derivative Discontinuity" begin
+        include("common_interface/derivative_discontinuity.jl")
+    end
     @safetestset "Errors" begin
         include("common_interface/errors.jl")
     end
