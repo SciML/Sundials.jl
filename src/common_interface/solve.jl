@@ -1799,6 +1799,7 @@ function DiffEqBase.solve!(
         integrator::AbstractSundialsIntegrator; early_free = false,
         calculate_error = false
     )
+    handle_derivative_discontinuity!(integrator)
     uType = eltype(integrator.sol.u)
     iters = Ref(Clong(-1))
     while !isempty(integrator.opts.tstops)

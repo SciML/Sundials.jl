@@ -332,6 +332,7 @@ SciMLBase.postamble!(integrator::AbstractSundialsIntegrator) = nothing
 ### Iterator interface
 
 @inline function DiffEqBase.step!(integrator::AbstractSundialsIntegrator)
+    handle_derivative_discontinuity!(integrator)
     if integrator.opts.advance_to_tstop
         # The call to first is an overload of Base.first implemented in DataStructures
         while integrator.tdir * (integrator.t - first(integrator.opts.tstops)) < -1.0e6eps()

@@ -39,7 +39,8 @@ function handle_callbacks!(integrator)
         )
     end
 
-    integrator.u_modified = continuous_modified || discrete_modified
+    integrator.u_modified = integrator.u_modified || continuous_modified ||
+        discrete_modified
     if integrator.u_modified
         handle_callback_modifiers!(integrator)
     end
@@ -196,6 +197,27 @@ function handle_callback_modifiers!(integrator::IDAIntegrator, callback_initiali
     # Use callback's initialization algorithm if provided, otherwise use integrator's
     initializealg = isnothing(callback_initializealg) ? integrator.initializealg : callback_initializealg
     return SciMLBase.initialize_dae!(integrator, initializealg)
+end
+
+# Reinitialize the solver at the current `(t, u)` when a change made outside
+# of callbacks was flagged with `derivative_discontinuity!`, so that the next
+# step does not continue from the stale internal history.
+function handle_derivative_discontinuity!(integrator::AbstractSundialsIntegrator)
+    integrator.u_modified || return nothing
+    integrator.userfun.p = integrator.p
+    handle_callback_modifiers!(integrator)
+    integrator.u_modified = false
+    return nothing
+end
+
+function handle_derivative_discontinuity!(integrator::IDAIntegrator)
+    integrator.u_modified || return nothing
+    integrator.userfun.p = integrator.p
+    handle_callback_modifiers!(integrator)
+    # Some initialization algorithms leave the flag set without reinitializing.
+    integrator.u_modified && IDAReinit!(integrator)
+    integrator.u_modified = false
+    return nothing
 end
 
 function DiffEqBase.add_tstop!(integrator::AbstractSundialsIntegrator, t)
