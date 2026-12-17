@@ -16,6 +16,7 @@ mutable struct DEOptions{
     dense_errors::Bool
     save_on::Bool
     save_end::Bool
+    finalizing::Bool
     callback::CType
     abstol::abstolType
     reltol::reltolType

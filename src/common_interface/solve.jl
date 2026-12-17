@@ -525,6 +525,7 @@ function SciMLBase.__init(
         dense_errors,
         save_on,
         save_end,
+        false,
         callbacks_internal,
         abstol,
         reltol,
@@ -1119,6 +1120,7 @@ function SciMLBase.__init(
         dense_errors,
         save_on,
         save_end,
+        false,
         callbacks_internal,
         abstol,
         reltol,
@@ -1534,6 +1536,7 @@ function SciMLBase.__init(
         dense_errors,
         save_on,
         save_end,
+        false,
         callbacks_internal,
         abstol,
         reltol,
@@ -1831,7 +1834,12 @@ function DiffEqBase.solve!(
         handle_tstop!(integrator)
     end
 
-    DiffEqBase.finalize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
+    integrator.opts.finalizing = true
+    try
+        DiffEqBase.finalize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
+    finally
+        integrator.opts.finalizing = false
+    end
     tend = integrator.t
     if integrator.opts.save_end &&
             (isempty(integrator.sol.t) || integrator.sol.t[end] != tend)
@@ -1846,6 +1854,7 @@ function DiffEqBase.solve!(
                 integrator.opts.save_idxs
             )
         end
+        record_discrete_state!(integrator; finalizing = true)
     end
 
     if integrator.opts.progress

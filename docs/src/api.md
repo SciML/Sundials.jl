@@ -12,6 +12,12 @@ IDA
 KINSOL
 ```
 
+## Discrete parameter history
+
+```@docs
+Sundials.save_discrete_state!
+```
+
 ## Reexported SciML common interface
 
 `using Sundials` also brings in the parts of the SciML common interface needed to build
