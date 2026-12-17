@@ -86,6 +86,10 @@ export CallbackSet, CheckInit, ContinuousCallback, DAEFunction, DAEProblem,
     set_proposed_dt!, solve, solve!, step!, successful_retcode, terminate!, u_modified!
 export BrownFullBasicInit, DefaultInit, ShampineCollocationInit
 
+@static if VERSION >= v"1.11.0-DEV.469"
+    eval(Expr(:public, :save_discrete_state!))
+end
+
 # some definitions from the system C headers wrapped into the types_and_consts.jl
 const DBL_MAX = prevfloat(Inf)
 const DBL_MIN = nextfloat(-Inf)

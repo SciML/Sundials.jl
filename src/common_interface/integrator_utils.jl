@@ -61,6 +61,35 @@ function handle_callbacks!(integrator)
     return integrator.u_modified = false
 end
 
+"""
+    Sundials.save_discrete_state!(sys, integrator, i, finalizing)
+
+Record metadata for a saved state in a solution with discrete parameter
+history. Extend this method for the symbolic index provider `sys`. The
+default does nothing.
+
+Sundials calls this hook after each append by `savevalues!`, including
+repeated saves at the same time. The saved time `integrator.sol.t[i]` can
+differ from `integrator.t` for interpolated saves. The flag `finalizing`
+is true for saves inside finalizers and for the automatic endpoint append.
+Initial storage is built separately. On a restart with `erase_sol = false`,
+the hook receives `i = nothing` before restarting callbacks.
+
+Copy any live parameter values needed to interpret slot `i` before returning.
+Do not modify the integrator or issue more saves from this hook.
+"""
+save_discrete_state!(sys, integrator, i, finalizing) = nothing
+
+@inline function record_discrete_state!(
+        integrator, i = lastindex(integrator.sol.t);
+        finalizing = integrator.opts.finalizing
+    )
+    sol = integrator.sol
+    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return nothing
+    save_discrete_state!(SciMLBase.get_root_indp(sol.prob), integrator, i, finalizing)
+    return nothing
+end
+
 function DiffEqBase.savevalues!(
         integrator::AbstractSundialsIntegrator,
         force_save = false
@@ -86,6 +115,7 @@ function DiffEqBase.savevalues!(
                 integrator.opts.save_idxs, false
             )
         end
+        record_discrete_state!(integrator)
     end
 
     if force_save || integrator.opts.save_everystep ||
@@ -108,6 +138,7 @@ function DiffEqBase.savevalues!(
                 integrator.opts.save_idxs
             )
         end
+        record_discrete_state!(integrator)
     end
     savedexactly = !isempty(integrator.sol.t) && last(integrator.sol.t) == integrator.t
     return saved, savedexactly
@@ -304,6 +335,30 @@ end
 DiffEqBase.set_proposed_dt!(i::AbstractSundialsIntegrator, dt) = nothing
 
 SciMLBase.has_reinit(integrator::AbstractSundialsIntegrator) = true
+
+# Slot indices can be reused after erasing a solution. Rebuild the provider's
+# history before modifying the integrator so an incompatible restart leaves
+# the previous solution intact.
+function fresh_discrete_solution(integrator, tspan)
+    sol = integrator.sol
+    hasfield(typeof(sol), :discretes) && SciMLBase.has_sys(sol.prob.f) || return sol
+    sys = SciMLBase.get_root_indp(sol.prob)
+    history = SciMLBase.create_parameter_timeseries_collection(
+        sys, SII.parameter_values(integrator), tspan
+    )
+    if typeof(history) !== typeof(sol.discretes)
+        throw(
+            ArgumentError(
+                "reinit! cannot change the type of discrete parameter storage. " *
+                    "Call init with the new time span and parameters."
+            )
+        )
+    end
+    history === nothing && return sol
+    @reset sol.discretes = history
+    return sol
+end
+
 function DiffEqBase.reinit!(
         integrator::AbstractSundialsIntegrator,
         u0 = integrator.sol.prob.u0;
@@ -317,6 +372,11 @@ function DiffEqBase.reinit!(
         reinit_retcode = true,
         reinit_cache = true
     )
+    tType = typeof(integrator.t)
+    tspan = (tType(t0), tType(tf))
+    if erase_sol
+        integrator.sol = fresh_discrete_solution(integrator, tspan)
+    end
     if isinplace(integrator.sol.prob)
         copyto!(integrator.u, u0)
         copyto!(integrator.uprev, integrator.u)
@@ -328,8 +388,6 @@ function DiffEqBase.reinit!(
     integrator.t = t0
     integrator.tprev = t0
 
-    tType = typeof(integrator.t)
-    tspan = (tType(t0), tType(tf))
     tdir = sign(tspan[2] - tspan[1])
 
     tstops_internal,
@@ -367,6 +425,7 @@ function DiffEqBase.reinit!(
     integrator.u_modified = false
     handle_callback_modifiers!(integrator)
 
+    erase_sol || record_discrete_state!(integrator, nothing)
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     end

@@ -107,6 +107,9 @@ end
             include("common_interface/callbacks.jl")
         end
     end
+    @safetestset "Discrete state saves" begin
+        include("common_interface/discrete_state_saves.jl")
+    end
     @safetestset "Iterator" begin
         include("common_interface/iterators.jl")
     end
