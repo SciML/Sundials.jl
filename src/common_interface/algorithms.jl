@@ -962,3 +962,67 @@ function linear_solver(
     }
     return LinearSolver
 end
+
+SciMLBase.alg_spec(::Type{<:CVODE_Adams}) = SciMLBase.ODEAlgSpec(
+    id = :cvode_adams,
+    name = "CVODE_Adams",
+    provider = :sundials,
+    families = (:adams, :multistep),
+    domains = (:nonstiff,),
+    coverage = :recommended,
+    tags = (:external, :sundials),
+    dense = true,
+    inplace = true,
+    static = false,
+    autodiff = false,
+    mass_matrix = false,
+)
+
+SciMLBase.alg_spec(::Type{<:CVODE_BDF}) = SciMLBase.ODEAlgSpec(
+    id = :cvode_bdf,
+    name = "CVODE_BDF",
+    provider = :sundials,
+    families = (:bdf, :multistep),
+    domains = (:stiff,),
+    coverage = :core,
+    roles = (:reference,),
+    tags = (:external, :sundials),
+    dense = true,
+    inplace = true,
+    static = false,
+    autodiff = false,
+    mass_matrix = false,
+)
+
+SciMLBase.alg_spec(::Type{<:ARKODE}) = (
+    SciMLBase.ODEAlgSpec(
+        id = :arkode_dp5,
+        name = "ARKODE DP5",
+        provider = :sundials,
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        tags = (:external, :sundials),
+        dense = true,
+        inplace = true,
+        static = false,
+        autodiff = false,
+        mass_matrix = false,
+        constructor = () -> ARKODE(Explicit(); etable = DORMAND_PRINCE_7_4_5),
+    ),
+    SciMLBase.ODEAlgSpec(
+        id = :arkode_order6,
+        name = "ARKODE order 6",
+        provider = :sundials,
+        families = (:explicit_rk,),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        tags = (:external, :sundials),
+        dense = true,
+        inplace = true,
+        static = false,
+        autodiff = false,
+        mass_matrix = false,
+        constructor = () -> ARKODE(Explicit(); order = 6),
+    ),
+)
