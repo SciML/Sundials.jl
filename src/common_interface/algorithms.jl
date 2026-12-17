@@ -1026,3 +1026,31 @@ SciMLBase.alg_spec(::Type{<:ARKODE}) = (
         constructor = () -> ARKODE(Explicit(); order = 6),
     ),
 )
+
+const _KINSOL_SPECS = (
+    SciMLBase.NonlinearAlgSpec(
+        id = :kinsol_dense,
+        name = "KINSOL (Dense)",
+        provider = :sundials,
+        families = (:newton,),
+        domains = (:nonlinear,),
+        coverage = :recommended,
+        tags = (:external, :sundials),
+        static = false,
+        constructor = () -> KINSOL(; linear_solver = :LapackDense, maxsetupcalls = 1),
+    ),
+    SciMLBase.NonlinearAlgSpec(
+        id = :kinsol_gmres,
+        name = "KINSOL (GMRES)",
+        provider = :sundials,
+        families = (:newton, :krylov),
+        domains = (:nonlinear,),
+        coverage = :recommended,
+        tags = (:external, :sundials, :krylov),
+        krylov = true,
+        static = false,
+        constructor = () -> KINSOL(; linear_solver = :GMRES, maxsetupcalls = 1),
+    ),
+)
+
+SciMLBase.alg_spec(::Type{<:KINSOL}) = _KINSOL_SPECS

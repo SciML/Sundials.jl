@@ -49,4 +49,13 @@ end
     @test all(s -> s.provider === :sundials && s.mass_matrix === false, ark_specs)
     @test all(s -> s.constructor() isa ARKODE, ark_specs)
     @test SciMLBase.alg_spec(ARKODE(Sundials.Explicit())) === ark_specs
+
+    kinsol_specs = SciMLBase.alg_spec(KINSOL)
+    @test kinsol_specs isa Tuple
+    @test length(kinsol_specs) == 2
+    @test all(s -> s isa SciMLBase.NonlinearAlgSpec, kinsol_specs)
+    @test Set(s.id for s in kinsol_specs) == Set((:kinsol_dense, :kinsol_gmres))
+    @test all(s -> s.provider === :sundials && s.static === false, kinsol_specs)
+    @test any(s -> s.id === :kinsol_gmres && s.krylov === true, kinsol_specs)
+    @test all(s -> s.constructor() isa KINSOL, kinsol_specs)
 end
