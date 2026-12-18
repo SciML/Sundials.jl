@@ -2066,5 +2066,9 @@ function initialize_callbacks!(integrator, initialize_save = true)
     end
 
     # reset this as it is now handled so the integrators should proceed as normal
-    return integrator.u_modified = false
+    integrator.u_modified = false
+    if initialize_save
+        SciMLBase.save_discretes_if_enabled!(integrator, callbacks; skip_duplicates = true)
+    end
+    return nothing
 end
