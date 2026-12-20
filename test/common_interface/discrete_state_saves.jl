@@ -406,6 +406,16 @@ end
     @test successful_retcode(sol)
     @test last(sol.t) == stop
     @test integ.u == [2.0]
+
+    # Reaching the short stop temporarily relaxes dtmin. On the next
+    # ordinary interval, the configured minimum must again take precedence
+    # over the requested initial step.
+    integ = init(prob, alg; dt = 0.01, dtmin = 0.1, tstops = [stop], dense = false)
+    step!(integ)
+    @test integ.t == stop
+    reinit!(integ, [1.0]; tstops = Float64[])
+    step!(integ)
+    @test integ.t == 0.1
 end
 
 @testset "Two successive short CVODE intervals" for alg in (CVODE_BDF(), CVODE_Adams())
