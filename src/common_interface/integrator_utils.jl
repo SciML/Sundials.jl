@@ -80,6 +80,20 @@ Do not modify the integrator or issue more saves from this hook.
 """
 save_discrete_state!(sys, integrator, i, finalizing) = nothing
 
+"""
+    Sundials.cvode_native_clock(sys, ps)
+
+Return `true` if the provider and parameter values accept CVODE's native
+`Float64` time span when allocating discrete parameter history. CVODE
+uses that precision for state saves even when the problem uses `Float32`.
+
+The default is `false`. The problem's time type then determines the
+precision of `saveat`, `tstops` and the provider's time span. Both restart
+endpoints must be representable on that clock. Use a `Float64` problem
+span to resolve closer times.
+"""
+cvode_native_clock(sys, ps) = false
+
 @inline function record_discrete_state!(
         integrator, i = lastindex(integrator.sol.t);
         finalizing = integrator.opts.finalizing
@@ -336,16 +350,29 @@ DiffEqBase.set_proposed_dt!(i::AbstractSundialsIntegrator, dt) = nothing
 
 SciMLBase.has_reinit(integrator::AbstractSundialsIntegrator) = true
 
+function restart_clock_span(integrator, tspan)
+    integrator isa CVODEIntegrator || return tspan
+    T = eltype(integrator.opts.tstops)
+    span = T.(tspan)
+    if span != tspan
+        throw(ArgumentError("The CVODE schedule cannot represent the restart interval. Use a Float64 problem span."))
+    end
+    return span
+end
+
+function discrete_history(sol, ps, tspan)
+    sys = SciMLBase.get_root_indp(sol.prob)
+    return SciMLBase.create_parameter_timeseries_collection(sys, ps, tspan)
+end
+
 # Slot indices can be reused after erasing a solution. Rebuild the provider's
 # history before modifying the integrator so an incompatible restart leaves
 # the previous solution intact.
 function fresh_discrete_solution(integrator, tspan)
     sol = integrator.sol
     hasfield(typeof(sol), :discretes) && SciMLBase.has_sys(sol.prob.f) || return sol
-    sys = SciMLBase.get_root_indp(sol.prob)
-    history = SciMLBase.create_parameter_timeseries_collection(
-        sys, SII.parameter_values(integrator), tspan
-    )
+    ps = SII.parameter_values(integrator)
+    history = discrete_history(sol, ps, tspan)
     if typeof(history) !== typeof(sol.discretes)
         throw(
             ArgumentError(
@@ -374,8 +401,9 @@ function DiffEqBase.reinit!(
     )
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
+    clock_span = restart_clock_span(integrator, tspan)
     if erase_sol
-        integrator.sol = fresh_discrete_solution(integrator, tspan)
+        integrator.sol = fresh_discrete_solution(integrator, clock_span)
     end
     if isinplace(integrator.sol.prob)
         copyto!(integrator.u, u0)
@@ -394,7 +422,7 @@ function DiffEqBase.reinit!(
         saveat_internal = tstop_saveat_disc_handling(
         tstops, d_discontinuities, saveat, tdir,
         tspan,
-        eltype(integrator.t)
+        eltype(clock_span)
     )
 
     integrator.opts.tstops = tstops_internal

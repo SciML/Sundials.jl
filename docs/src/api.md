@@ -16,6 +16,7 @@ KINSOL
 
 ```@docs
 Sundials.save_discrete_state!
+Sundials.cvode_native_clock
 ```
 
 ## Reexported SciML common interface
