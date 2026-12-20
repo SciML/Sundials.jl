@@ -72,13 +72,37 @@ Sundials calls this hook after each append by `savevalues!`, including
 repeated saves at the same time. The saved time `integrator.sol.t[i]` can
 differ from `integrator.t` for interpolated saves. The flag `finalizing`
 is true for saves inside finalizers and for the automatic endpoint append.
-Initial storage is built separately. On a restart with `erase_sol = false`,
-the hook receives `i = nothing` before restarting callbacks.
+The initial state has a separate [`save_discrete_start!`](@ref) hook.
+On a restart with `erase_sol = false`, the hook receives `i = nothing`
+before restarting callbacks.
 
 Copy any live parameter values needed to interpret slot `i` before returning.
 Do not modify the integrator or issue more saves from this hook.
 """
 save_discrete_state!(sys, integrator, i, finalizing) = nothing
+
+"""
+    Sundials.save_discrete_start!(sys, integrator)
+
+Record metadata for the first state written by `save_start = true`.
+Extend this method for a symbolic index provider `sys` that needs the
+parameters in effect before callback initialization. The default does nothing.
+
+For solutions with a discrete parameter history, Sundials calls this hook
+with slot one available on `init` and on a restart with `erase_sol = true`,
+even when `reinit_callbacks = false`. It does not sample any clock.
+A retained restart uses [`save_discrete_state!`](@ref) with `i = nothing` instead.
+
+Copy any values you retain. Do not modify the integrator or issue more saves.
+"""
+save_discrete_start!(sys, integrator) = nothing
+
+@inline function record_discrete_start!(integrator)
+    sol = integrator.sol
+    hasfield(typeof(sol), :discretes) && sol.discretes !== nothing || return nothing
+    save_discrete_start!(SciMLBase.get_root_indp(sol.prob), integrator)
+    return nothing
+end
 
 """
     Sundials.cvode_native_clock(sys, ps)
@@ -439,7 +463,9 @@ function DiffEqBase.reinit!(
         if integrator.opts.save_start
             integrator.sol.t[1] = t0
             if integrator.opts.save_idxs === nothing
-                integrator.sol.u[1] = u0
+                # The caller can restart from integrator.u itself. Keep
+                # the initial save separate from the live solver buffer.
+                integrator.sol.u[1] = copy(u0)
             else
                 u_initial = u0[integrator.opts.save_idxs]
                 integrator.sol.u[1] = u_initial
@@ -453,7 +479,11 @@ function DiffEqBase.reinit!(
     integrator.u_modified = false
     handle_callback_modifiers!(integrator)
 
-    erase_sol || record_discrete_state!(integrator, nothing)
+    if !erase_sol
+        record_discrete_state!(integrator, nothing)
+    elseif integrator.opts.save_start
+        record_discrete_start!(integrator)
+    end
     if reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     end

@@ -585,6 +585,7 @@ function SciMLBase.__init(
     )
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
+    save_start && record_discrete_start!(integrator)
     initialize_callbacks!(integrator)
     return integrator
 end # function solve
@@ -1184,6 +1185,7 @@ function SciMLBase.__init(
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && handle_callback_modifiers!(integrator)
 
+    save_start && record_discrete_start!(integrator)
     initialize_callbacks!(integrator)
     return integrator
 end # function solve
@@ -1615,6 +1617,7 @@ function SciMLBase.__init(
     if save_start
         save_value!(ures, integrator.u, uType, save_idxs)
         save_value!(dures, integrator.du, duType, save_idxs)
+        record_discrete_start!(integrator)
     end
 
     initialize_callbacks!(integrator)
