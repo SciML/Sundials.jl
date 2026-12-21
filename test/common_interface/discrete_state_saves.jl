@@ -5,11 +5,18 @@ import SymbolicIndexingInterface as SII
 struct SaveRecorder
     slots::Vector{Tuple{Union{Nothing, Int}, Float64, Float64, Bool}}
     enabled::Bool
+    starts::Vector{Tuple{Float64, Float64}}
 end
+SaveRecorder(slots, enabled) = SaveRecorder(slots, enabled, Tuple{Float64, Float64}[])
 
 SII.symbolic_container(::SaveRecorder) = SII.SymbolCache([:x], [:p], :t)
 function SciMLBase.create_parameter_timeseries_collection(sys::SaveRecorder, ps, tspan)
     return sys.enabled && ps[1] >= 0 ? SII.ParameterTimeseriesCollection((), copy(ps)) : nothing
+end
+
+function Sundials.save_discrete_start!(sys::SaveRecorder, integ)
+    push!(sys.starts, (integ.sol.t[1], integ.p[1]))
+    return nothing
 end
 
 function Sundials.save_discrete_state!(sys::SaveRecorder, integ, i, finalizing)
@@ -42,6 +49,7 @@ end
     sol = solve!(integ)
     @test successful_retcode(sol)
     @test sol.t == (forced ? [0.0, 0.125, 0.25, 0.5, 0.5] : [0.0, 0.125, 0.25, 0.5])
+    @test sys.starts == (enabled ? [(0.0, 2.0)] : [])
     expected = [(2, 0.125, 2.0, false), (3, 0.25, 2.0, false)]
     if forced
         append!(expected, [(4, 0.5, 4.0, true), (5, 0.5, 6.0, true)])
@@ -54,6 +62,7 @@ end
     reinit!(integ; t0 = 0.5, tf = 1.0, erase_sol = false, saveat = Float64[])
     savevalues!(integ, true)
     @test sys.slots == (enabled ? [(nothing, 0.5, 8.0, false), (next, 0.5, 8.0, false)] : [])
+    @test sys.starts == (enabled ? [(0.0, 2.0)] : [])
     if enabled
         history = SII.get_parameter_timeseries_collection(integ.sol)
         @test SII.parameter_values(history) == [2.0]
@@ -63,7 +72,10 @@ end
         @test (integ.t, integ.sol.t, integ.sol.u) == (t, times, states)
         @test SII.get_parameter_timeseries_collection(integ.sol) === history
         integ.p[1] = 7.0
+        empty!(sys.slots)
         reinit!(integ; t0 = 0.75, tf = 1.0, erase_sol = true, reinit_callbacks = false)
+        @test isempty(sys.slots)
+        @test sys.starts == [(0.0, 2.0), (0.75, 7.0)]
         fresh = SII.get_parameter_timeseries_collection(integ.sol)
         @test SII.parameter_values(fresh) == [7.0]
         @test SII.parameter_values(history) == [2.0]
@@ -72,6 +84,33 @@ end
         inactive.p[1] = 7.0
         @test_throws ArgumentError reinit!(inactive)
     end
+end
+
+@testset "Saving the live state on a restart" for alg in (CVODE_BDF(), CVODE_Adams())
+    sys = SaveRecorder(Tuple{Union{Nothing, Int}, Float64, Float64, Bool}[], true)
+    f = ODEFunction((du, u, p, t) -> (du[1] = -u[1]; nothing); sys)
+    prob = ODEProblem(f, [1.0], (0.0, 0.5), [2.0])
+    integ = init(prob, alg; save_start = true, save_end = false, save_everystep = false)
+    reinit!(integ, integ.u; reinit_callbacks = false)
+    @test sys.starts == [(0.0, 2.0), (0.0, 2.0)]
+    @test integ.sol.u[1] !== integ.u
+    sol = solve!(integ)
+    @test successful_retcode(sol)
+    @test sol.t == [0.0]
+    @test sol.u == [[1.0]]
+    @test integ.u[1] < 1.0
+end
+
+@testset "Restart without an initial save" for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE())
+    sys = SaveRecorder(Tuple{Union{Nothing, Int}, Float64, Float64, Bool}[], true)
+    f = ODEFunction((du, u, p, t) -> (du[1] = -u[1]; nothing); sys)
+    prob = ODEProblem(f, [1.0], (0.0, 0.5), [2.0])
+    integ = init(prob, alg; save_start = false)
+    @test isempty(sys.slots)
+    @test isempty(sys.starts)
+    reinit!(integ; t0 = 0.125, reinit_callbacks = false)
+    @test isempty(sys.slots)
+    @test isempty(sys.starts)
 end
 
 struct RestartClock
