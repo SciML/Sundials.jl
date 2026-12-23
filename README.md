@@ -1,7 +1,7 @@
 Sundials.jl
 ===========
 
-[![Join the chat at https://gitter.im/JuliaDiffEq/Lobby](https://badges.gitter.im/JuliaDiffEq/Lobby.svg)](https://gitter.im/JuliaDiffEq/Lobby?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge)
+[![Join the chat at https://julialang.zulipchat.com #sciml-bridged](https://img.shields.io/static/v1?label=Zulip&message=chat&color=9558b2&labelColor=389826)](https://julialang.zulipchat.com/#narrow/stream/279055-sciml-bridged)
 [![Tests](https://github.com/SciML/Sundials.jl/actions/workflows/Tests.yml/badge.svg)](https://github.com/SciML/Sundials.jl/actions/workflows/Tests.yml)
 [![codecov](https://codecov.io/gh/SciML/Sundials.jl/graph/badge.svg?token=6YBolQDTjf)](https://codecov.io/gh/SciML/Sundials.jl)
 
@@ -55,7 +55,7 @@ Pkg.test("Sundials")
 Common Interface API
 --------------------
 
-This package is part of the JuliaDiffEq common interface. This is documented in [the DifferentialEquations.jl documentation](http://diffeq.sciml.ai/latest/index.html). Thus [the ODE tutorial](http://diffeq.sciml.ai/latest/tutorials/ode_example.html) applies. For example, the Lorenz attractor can be solved with `CVODE_Adams` as follows:
+This package is part of the SciML common interface. This is documented in [the DifferentialEquations.jl documentation](https://docs.sciml.ai/DiffEqDocs/stable/). Thus [the ODE tutorial](https://docs.sciml.ai/DiffEqDocs/stable/tutorials/ode_example/) applies. For example, the Lorenz attractor can be solved with `CVODE_Adams` as follows:
 
 ```julia
 using Sundials
@@ -73,10 +73,10 @@ using Plots; plot(sol,vars=(1,2,3))
 
 Sundials.jl exports the `CVODE_BDF`, `CVODE_Adams`, and `ARKODE` methods for
 ODEs which are documented
-[in the ODE Solvers page](https://diffeq.sciml.ai/latest/solvers/ode_solve/#ode_solve_sundials-1), and `IDA` which is documented
-[in the DAE solvers page](https://diffeq.sciml.ai/latest/solvers/dae_solve/#Sundials.jl-1).
+[in the ODE Solvers page](https://docs.sciml.ai/DiffEqDocs/stable/solvers/ode_solve/#ode_solve_sundials-1), and `IDA` which is documented
+[in the DAE solvers page](https://docs.sciml.ai/DiffEqDocs/stable/solvers/dae_solve/#Sundials.jl-1).
 Additionally, the `ARKODE` method can be used
-[on `SplitODEProblem`s](https://diffeq.sciml.ai/latest/solvers/split_ode_solve/)
+[on `SplitODEProblem`s](https://docs.sciml.ai/DiffEqDocs/stable/solvers/split_ode_solve/)
 to solve ODEs in IMEX form.
 
 KINSOL High Level API
@@ -96,7 +96,7 @@ and KINSOL attempts to find `y` such that `res=0`. This method is generally
 quite fast and the choice `linear_solver=:Band` is well-suited for problems
 with a banded Jacobian (you must specify the upper and lower band sizes). However,
 this is not as robust as many other techniques like trust-region methods, and
-thus we recommend [NLsolve.jl](https://github.com/JuliaNLSolvers/NLsolve.jl) for
+thus we recommend [NonlinearSolve.jl](https://docs.sciml.ai/NonlinearSolve/stable/) for
 more general nonlinear solving.
 
 Direct API
@@ -110,12 +110,12 @@ used to wrap Sundials. This directly uses Sundials' headers sort-of
 like SWIG. Thus the general
 [C documentation](https://sundials.readthedocs.io/en/latest/)
 is the documentation for the direct API. See the
-[test directory](https://github.com/JuliaLang/Sundials.jl/blob/master/test) for usage examples
+[test directory](https://github.com/SciML/Sundials.jl/tree/master/test) for usage examples
 of the direct interface.
 
 For the wrapping
 code, see
-[src/wrap_sundials.jl](https://github.com/JuliaLang/Sundials.jl/blob/master/src/wrap_sundials.jl).
+[src/wrap_sundials.jl](https://github.com/SciML/Sundials.jl/blob/master/src/wrap_sundials.jl).
 Because of Clang.jl, Sundials.jl provides almost full coverage of the Sundials library
 (the serial version). A few things to note:
 
@@ -128,7 +128,7 @@ Because of Clang.jl, Sundials.jl provides almost full coverage of the Sundials l
 Citing
 ------
 
-If you use this library, please cite both Sundials and the JuliaDiffEq project.
+If you use this library, please cite both Sundials and the SciML project.
 
 ```
 @article{rackauckas2017differentialequations,
