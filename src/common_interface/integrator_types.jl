@@ -65,6 +65,8 @@ mutable struct CVODEIntegrator{
     opts::oType
     tout::Vector{Float64}
     tdir::Float64
+    initial_step::Float64
+    minimum_step::Float64
     u_modified::Bool
     tmp::uType
     uprev::uType
@@ -332,12 +334,18 @@ SciMLBase.postamble!(integrator::AbstractSundialsIntegrator) = nothing
 
 ### Iterator interface
 
+# CVODE stores signed priorities, like solve!, and can reach a stop one ulp away.
+next_stop_time(i::AbstractSundialsIntegrator) = first(i.opts.tstops)
+next_stop_time(i::CVODEIntegrator) = i.tdir * first(i.opts.tstops)
+before_next_stop(i::AbstractSundialsIntegrator) = i.tdir * (i.t - next_stop_time(i)) < -1.0e6eps()
+before_next_stop(i::CVODEIntegrator) = i.tdir * i.t < first(i.opts.tstops)
+
 @inline function DiffEqBase.step!(integrator::AbstractSundialsIntegrator)
     handle_pending_modifications!(integrator)
     if integrator.opts.advance_to_tstop
         # The call to first is an overload of Base.first implemented in DataStructures
-        while integrator.tdir * (integrator.t - first(integrator.opts.tstops)) < -1.0e6eps()
-            tstop = first(integrator.opts.tstops)
+        while !isempty(integrator.opts.tstops) && before_next_stop(integrator)
+            tstop = next_stop_time(integrator)
             set_stop_time(integrator, tstop)
             integrator.tprev = integrator.t
             if !(integrator.opts.callback.continuous_callbacks isa Tuple{})
@@ -355,7 +363,7 @@ SciMLBase.postamble!(integrator::AbstractSundialsIntegrator) = nothing
             integrator.uprev .= integrator.u
         end
         if !isempty(integrator.opts.tstops)
-            tstop = first(integrator.opts.tstops)
+            tstop = next_stop_time(integrator)
             set_stop_time(integrator, tstop)
             solver_step(integrator, tstop)
         else

@@ -87,7 +87,7 @@ export CallbackSet, CheckInit, ContinuousCallback, DAEFunction, DAEProblem,
 export BrownFullBasicInit, DefaultInit, ShampineCollocationInit
 
 @static if VERSION >= v"1.11.0-DEV.469"
-    eval(Expr(:public, :save_discrete_state!))
+    eval(Expr(:public, :save_discrete_start!, :save_discrete_state!, :cvode_native_clock))
 end
 
 # some definitions from the system C headers wrapped into the types_and_consts.jl

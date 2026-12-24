@@ -15,7 +15,9 @@ KINSOL
 ## Discrete parameter history
 
 ```@docs
+Sundials.save_discrete_start!
 Sundials.save_discrete_state!
+Sundials.cvode_native_clock
 ```
 
 ## Reexported SciML common interface

@@ -195,7 +195,6 @@ function SciMLBase.__init(
     ) where {
         uType, tupType, isinplace, Method, LinearSolver,
     }
-    tType = eltype(tupType)
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
@@ -236,12 +235,6 @@ function SciMLBase.__init(
     t0 = tspan[1]
 
     tdir = sign(tspan[2] - tspan[1])
-
-    tstops_internal,
-        saveat_internal = tstop_saveat_disc_handling(
-        tstops, d_discontinuities, saveat, tdir,
-        tspan, tType
-    )
 
     if prob.u0 isa Number
         u0 = [prob.u0]
@@ -504,8 +497,18 @@ function SciMLBase.__init(
         dures = Vector{uType}()
     end
 
+    # build_solution invokes the provider once, with its requested clock.
+    clock_prob = prob
+    if eltype(tupType) === Float32 && SciMLBase.has_sys(prob.f) &&
+            cvode_native_clock(SciMLBase.get_root_indp(prob), prob.p)
+        if prob isa SciMLBase.ODEProblem
+            @reset clock_prob.tspan = tspan
+        else
+            clock_prob = SciMLBase.remake(prob; tspan)
+        end
+    end
     sol = SciMLBase.build_solution(
-        prob,
+        clock_prob,
         alg,
         ts,
         ures;
@@ -514,6 +517,15 @@ function SciMLBase.__init(
         timeseries_errors = timeseries_errors,
         stats = SciMLBase.DEStats(0),
         calculate_error = false
+    )
+    # Keep the queues on a single clock. A callback can terminate at a
+    # requested stop before a matching save rounded to a later time.
+    schedule_type = eltype(clock_prob.tspan)
+    if clock_prob !== prob
+        @reset sol.prob = prob
+    end
+    tstops_internal, saveat_internal = tstop_saveat_disc_handling(
+        tstops, d_discontinuities, saveat, tdir, tspan, schedule_type
     )
     opts = DEOptions(
         saveat_internal,
@@ -557,6 +569,8 @@ function SciMLBase.__init(
         opts,
         tout,
         tdir,
+        dt === nothing ? 0.0 : Float64(dt),
+        Float64(dtmin),
         false,
         tmp,
         uprev,
@@ -571,6 +585,7 @@ function SciMLBase.__init(
     )
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
+    save_start && record_discrete_start!(integrator)
     initialize_callbacks!(integrator)
     return integrator
 end # function solve
@@ -1170,6 +1185,7 @@ function SciMLBase.__init(
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && handle_callback_modifiers!(integrator)
 
+    save_start && record_discrete_start!(integrator)
     initialize_callbacks!(integrator)
     return integrator
 end # function solve
@@ -1601,6 +1617,7 @@ function SciMLBase.__init(
     if save_start
         save_value!(ures, integrator.u, uType, save_idxs)
         save_value!(dures, integrator.du, duType, save_idxs)
+        record_discrete_start!(integrator)
     end
 
     initialize_callbacks!(integrator)
@@ -1618,10 +1635,55 @@ function interpret_sundials_retcode(flag)
 end
 
 function solver_step(integrator::CVODEIntegrator, tstop)
-    integrator.flag = CVode(
-        integrator.mem, tstop, integrator.u_nvec, integrator.tout,
-        CV_ONE_STEP
-    )
+    # CV_ONE_STEP needs only the direction of tout. A nearby initial tout
+    # fails CVODES' startup test, even with an explicit initial step. Keep
+    # the exact stop bound and pass a separated target for direction.
+    target = Float64(tstop)
+    delta = target - integrator.t
+    tiny = iszero(delta * delta)
+    reset_step = reset_min = false
+    if !iszero(delta) && (tiny || abs(delta) < 2 * eps(Float64) * max(abs(integrator.t), abs(target)))
+        target = integrator.t + copysign(max(abs(integrator.t), 1.0), delta)
+        steps = Ref(Clong(-1))
+        get_iters!(integrator, steps)
+        if tiny && steps[] > 0
+            # CVODES also uses a product to limit an already proposed step.
+            # Start from the last accepted state when that test can underflow.
+            integrator.flag = CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
+            integrator.flag < 0 && return
+            integrator.flag = set_stop_time(integrator, tstop)
+            integrator.flag < 0 && return
+            steps[] = 0
+        end
+        # Older CVODES also rejects a nearby stop when estimating h0.
+        # At tiny distances its overshoot product can underflow, so clamp
+        # the initial step and minimum here as CVODES normally does itself.
+        h = integrator.initial_step
+        reset_step = iszero(steps[]) && (iszero(h) || (tiny && abs(h) > abs(delta) && signbit(h) == signbit(delta)))
+        reset_min = tiny && integrator.minimum_step > abs(delta)
+    end
+    reset_min && CVodeSetMinStep(integrator.mem, 0.0)
+    reset_step && CVodeSetInitStep(integrator.mem, delta)
+    try
+        integrator.flag = CVode(
+            integrator.mem, target, integrator.u_nvec, integrator.tout,
+            CV_ONE_STEP
+        )
+    finally
+        reset_step && CVodeSetInitStep(integrator.mem, integrator.initial_step)
+        reset_min && CVodeSetMinStep(integrator.mem, integrator.minimum_step)
+    end
+    if integrator.flag == CV_TSTOP_RETURN
+        # CVODES can return an exact stop time paired with the last internal
+        # state when two stops fall within its roundoff tolerance. Evaluate
+        # the same interpolant used by dense output at the reported time.
+        t = first(integrator.tout)
+        flag = CVodeGetDky(integrator.mem, t, Cint(0), integrator.u_nvec)
+        flag < 0 && (integrator.flag = flag)
+    elseif integrator.flag >= 0 && !isempty(integrator.opts.tstops) &&
+            integrator.tdir * (first(integrator.tout) - tstop) > 0
+        error("CVODE stepped past the requested stop at $tstop.")
+    end
     return if integrator.opts.progress
         Logging.@logmsg(
             Logging.LogLevel(-1),
@@ -1725,7 +1787,7 @@ function solver_step(integrator::IDAIntegrator, tstop)
 end
 
 function set_stop_time(integrator::CVODEIntegrator, tstop)
-    return CVodeSetStopTime(integrator.mem, tstop)
+    return CVodeSetStopTime(integrator.mem, Float64(tstop))
 end
 # Dispatch for ARKStep (implicit methods)
 function set_stop_time(

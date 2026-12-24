@@ -962,3 +962,99 @@ function linear_solver(
     }
     return LinearSolver
 end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :ODEAlgSpec)
+    SciMLBase.alg_spec(::Type{<:CVODE_Adams}) = SciMLBase.ODEAlgSpec(
+        id = :cvode_adams,
+        name = "CVODE_Adams",
+        provider = :sundials,
+        families = (:adams, :multistep),
+        domains = (:nonstiff,),
+        coverage = :recommended,
+        tags = (:external, :sundials),
+        dense = true,
+        inplace = true,
+        static = false,
+        autodiff = false,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:CVODE_BDF}) = SciMLBase.ODEAlgSpec(
+        id = :cvode_bdf,
+        name = "CVODE_BDF",
+        provider = :sundials,
+        families = (:bdf, :multistep),
+        domains = (:stiff,),
+        coverage = :core,
+        roles = (:reference,),
+        tags = (:external, :sundials),
+        dense = true,
+        inplace = true,
+        static = false,
+        autodiff = false,
+        mass_matrix = false,
+    )
+
+    SciMLBase.alg_spec(::Type{<:ARKODE}) = (
+        SciMLBase.ODEAlgSpec(
+            id = :arkode_dp5,
+            name = "ARKODE DP5",
+            provider = :sundials,
+            families = (:explicit_rk,),
+            domains = (:nonstiff,),
+            coverage = :recommended,
+            tags = (:external, :sundials),
+            dense = true,
+            inplace = true,
+            static = false,
+            autodiff = false,
+            mass_matrix = false,
+            constructor = () -> ARKODE(Explicit(); etable = DORMAND_PRINCE_7_4_5),
+        ),
+        SciMLBase.ODEAlgSpec(
+            id = :arkode_order6,
+            name = "ARKODE order 6",
+            provider = :sundials,
+            families = (:explicit_rk,),
+            domains = (:nonstiff,),
+            coverage = :recommended,
+            tags = (:external, :sundials),
+            dense = true,
+            inplace = true,
+            static = false,
+            autodiff = false,
+            mass_matrix = false,
+            constructor = () -> ARKODE(Explicit(); order = 6),
+        ),
+    )
+end
+
+if isdefined(SciMLBase, :alg_spec) && isdefined(SciMLBase, :NonlinearAlgSpec)
+    const _KINSOL_SPECS = (
+        SciMLBase.NonlinearAlgSpec(
+            id = :kinsol_dense,
+            name = "KINSOL (Dense)",
+            provider = :sundials,
+            families = (:newton,),
+            domains = (:nonlinear,),
+            coverage = :recommended,
+            tags = (:external, :sundials),
+            static = false,
+            constructor = () -> KINSOL(; linear_solver = :LapackDense, maxsetupcalls = 1),
+        ),
+        SciMLBase.NonlinearAlgSpec(
+            id = :kinsol_gmres,
+            name = "KINSOL (GMRES)",
+            provider = :sundials,
+            families = (:newton, :krylov),
+            domains = (:nonlinear,),
+            coverage = :recommended,
+            tags = (:external, :sundials, :krylov),
+            krylov = true,
+            static = false,
+            constructor = () -> KINSOL(; linear_solver = :GMRES, maxsetupcalls = 1),
+        ),
+    )
+
+    SciMLBase.alg_spec(::Type{<:KINSOL}) = _KINSOL_SPECS
+end
