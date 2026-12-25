@@ -280,7 +280,10 @@ end
 function DiffEqBase.add_tstop!(integrator::AbstractSundialsIntegrator, t)
     integrator.tdir * (t - integrator.t) < 0 &&
         error("Tried to add a tstop that is behind the current time. This is strictly forbidden")
-    return push!(integrator.opts.tstops, integrator.tdir * t)
+    tdir_t = eltype(integrator.opts.tstops)(integrator.tdir * t)
+    tdir_t < integrator.tdir * integrator.t &&
+        error("Tried to add a tstop that rounds behind the current time. This is strictly forbidden")
+    return push!(integrator.opts.tstops, tdir_t)
 end
 
 function DiffEqBase.add_saveat!(integrator::AbstractSundialsIntegrator, t)
