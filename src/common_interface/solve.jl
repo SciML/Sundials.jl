@@ -246,13 +246,21 @@ function SciMLBase.__init(
         end
     end
 
+    # CVODE evaluates on its native Float64 clock. Remove wrappers that are
+    # restricted to a different problem time type before calling user code.
+    odefun = if eltype(tupType) === Float64
+        prob.f
+    else
+        SciMLBase.unwrapped_f(prob.f)
+    end
+
     ### Fix the more general function to Sundials allowed style
     if !isinplace && prob.u0 isa Number
-        f! = (du, u, p, t) -> (du .= prob.f(first(u), p, t); Cint(0))
+        f! = (du, u, p, t) -> (du .= odefun(first(u), p, t); Cint(0))
     elseif !isinplace
-        f! = (du, u, p, t) -> (du .= prob.f(u, p, t); Cint(0))
+        f! = (du, u, p, t) -> (du .= odefun(u, p, t); Cint(0))
     else # Then it's an in-place function on an abstract array
-        f! = prob.f
+        f! = odefun
     end
 
     if alg isa CVODE_BDF
