@@ -470,6 +470,43 @@ end
     @test last(sol.t) == 1.5 * stop
     @test integ.u == [2.0]
 end
+
+@testset "CVODE keeps a stop whose squared distance is subnormal" for alg in (CVODE_BDF(), CVODE_Adams())
+    rhs! = (du, u, p, t) -> (du[1] = 0.0; nothing)
+    stop = 2.0^-537
+    hits = Ref(0)
+    cb = DiscreteCallback(
+        (u, t, i) -> t == stop, i -> (hits[] += 1; i.u[1] += 1.0);
+        save_positions = (false, false)
+    )
+    integ = init(
+        ODEProblem(rhs!, [1.0], (0.0, stop)), alg;
+        callback = cb, dt = 1.001 * stop, tstops = [stop], dense = false
+    )
+    sol = solve!(integ)
+    @test successful_retcode(sol)
+    @test last(sol.t) == stop
+    @test hits[] == 1
+    @test integ.u == [2.0]
+
+    hits[] = 0
+    cb = DiscreteCallback(
+        (u, t, i) -> t == stop || t == 1.5 * stop,
+        i -> (hits[] += 1; i.u[1] += 1.0);
+        save_positions = (false, false)
+    )
+    integ = init(
+        ODEProblem(rhs!, [1.0], (0.0, 1.5 * stop)), alg;
+        callback = cb, dtmax = stop, tstops = [stop], dense = false
+    )
+    sol = solve!(integ)
+    @test successful_retcode(sol)
+    @test stop in sol.t
+    @test last(sol.t) == 1.5 * stop
+    @test hits[] == 2
+    @test integ.u == [3.0]
+end
+
 @testset "Neighboring CVODE stops preserve the state" for alg in (CVODE_BDF(), CVODE_Adams()), dt in (nothing, 0.25)
     rhs! = (du, u, p, t) -> (du[1] = 2.0^53; nothing)
     F = ODEFunction{true, SciMLBase.FullSpecialize}

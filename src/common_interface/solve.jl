@@ -1640,7 +1640,9 @@ function solver_step(integrator::CVODEIntegrator, tstop)
     # the exact stop bound and pass a separated target for direction.
     target = Float64(tstop)
     delta = target - integrator.t
-    tiny = iszero(delta * delta)
+    # `delta^2` can be a nonzero subnormal while CVODES' overshoot product
+    # `(tn + h - tstop) * h` still rounds to zero.
+    tiny = abs2(delta) < floatmin(Float64)
     reset_step = reset_min = false
     if !iszero(delta) && (tiny || abs(delta) < 2 * eps(Float64) * max(abs(integrator.t), abs(target)))
         target = integrator.t + copysign(max(abs(integrator.t), 1.0), delta)
