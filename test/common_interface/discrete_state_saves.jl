@@ -446,15 +446,17 @@ end
     @test last(sol.t) == stop
     @test integ.u == [2.0]
 
-    # Reaching the short stop temporarily relaxes dtmin. On the next
-    # ordinary interval, the configured minimum must again take precedence
-    # over the requested initial step.
-    integ = init(prob, alg; dt = 0.01, dtmin = 0.1, tstops = [stop], dense = false)
-    step!(integ)
-    @test integ.t == stop
-    reinit!(integ, [1.0]; tstops = Float64[])
-    step!(integ)
-    @test integ.t == 0.1
+    # Reaching the short stop temporarily relaxes dtmin and the initial step.
+    # On the next ordinary interval, both settings must be restored so dtmin
+    # still overrides a smaller dt and a larger dt is not lost to dtmin.
+    for (dt, expected) in ((0.01, 0.1), (0.2, 0.2))
+        integ = init(prob, alg; dt, dtmin = 0.1, tstops = [stop], dense = false)
+        step!(integ)
+        @test integ.t == stop
+        reinit!(integ, [1.0]; tstops = Float64[])
+        step!(integ)
+        @test integ.t == expected
+    end
 end
 
 @testset "Two successive short CVODE intervals" for alg in (CVODE_BDF(), CVODE_Adams())
