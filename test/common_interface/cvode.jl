@@ -139,6 +139,30 @@ prob2 = ODEProblem(prob.f, prob.u0, (1.0, 0.0), 1.01)
 sol = solve(prob2, CVODE_BDF())
 @test maximum(diff(sol.t)) < 0 # Make sure all go negative
 
+@testset "Restart direction reversal" for alg in (CVODE_BDF(), CVODE_Adams())
+    constant_rhs! = (du, u, p, t) -> (du[1] = 1.0; nothing)
+    direction_prob = ODEProblem(constant_rhs!, [0.0], (0.0, 1.0))
+    integrator = init(direction_prob, alg; dense = false, abstol = 1.0e-10, reltol = 1.0e-10)
+    initial = solve!(integrator)
+    @test initial.retcode == ReturnCode.Success
+
+    reinit!(integrator, [1.0]; t0 = 1.0, tf = 0.0, tstops = [0.5])
+    backward = solve!(integrator)
+    @test backward.retcode == ReturnCode.Success
+    @test integrator.tdir == -1.0
+    @test 0.5 in backward.t
+    @test backward.t[end] == 0.0
+    @test backward.u[end] ≈ [0.0] atol = 1.0e-8
+
+    reinit!(integrator, [0.0]; t0 = 0.0, tf = 1.0, tstops = [0.5])
+    forward = solve!(integrator)
+    @test forward.retcode == ReturnCode.Success
+    @test integrator.tdir == 1.0
+    @test 0.5 in forward.t
+    @test forward.t[end] == 1.0
+    @test forward.u[end] ≈ [1.0] atol = 1.0e-8
+end
+
 number_test(u, p, t) = -u^2 + (p[1] + t + p[2]) * u + p[2]
 u0 = 0.0;
 tspan = (0.0, 10)
