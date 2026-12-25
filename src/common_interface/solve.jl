@@ -581,7 +581,10 @@ function SciMLBase.__init(
         callback_cache,
         0.0,
         initializealg,
-        ctx_handle
+        ctx_handle,
+        0,
+        0,
+        0
     )
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
@@ -1634,38 +1637,73 @@ function interpret_sundials_retcode(flag)
     return ReturnCode.Failure
 end
 
+# CVODES decides that a step overshoots a stop from `(tn + h - tstop) * h > 0`.
+# For very short distances the product can round to zero and hide the overshoot.
+function overshoot_unchecked(tn, h, tstop)
+    over = tn + h - tstop
+    return !iszero(over) && signbit(over) == signbit(h) && abs(over * h) < floatmin(Float64)
+end
+
+function restart_cvode_for_stop!(integrator::CVODEIntegrator, tstop)
+    mem = integrator.mem
+    count = Ref(Clong(0))
+    CVodeGetNumSteps(mem, count)
+    integrator.restart_steps += count[]
+    CVodeGetNumErrTestFails(mem, count)
+    integrator.restart_rejects += count[]
+    CVodeGetNumRhsEvals(mem, count)
+    integrator.restart_rhs += count[]
+    integrator.flag = CVodeReInit(mem, integrator.t, integrator.u_nvec)
+    integrator.flag < 0 && return false
+    integrator.flag = set_stop_time(integrator, tstop)
+    return integrator.flag >= 0
+end
+
 function solver_step(integrator::CVODEIntegrator, tstop)
     # CV_ONE_STEP needs only the direction of tout. A nearby initial tout
     # fails CVODES' startup test, even with an explicit initial step. Keep
     # the exact stop bound and pass a separated target for direction.
     target = Float64(tstop)
     delta = target - integrator.t
-    # `delta^2` can be a nonzero subnormal while CVODES' overshoot product
-    # `(tn + h - tstop) * h` still rounds to zero.
+    # `delta^2` can be a nonzero subnormal while the overshoot product above
+    # still rounds to zero, so only then is the next step examined.
     tiny = abs2(delta) < floatmin(Float64)
     reset_step = reset_min = false
-    if !iszero(delta) && (tiny || abs(delta) < 2 * eps(Float64) * max(abs(integrator.t), abs(target)))
+    init_step = delta
+    nearby = abs(delta) < 2 * eps(Float64) * max(abs(integrator.t), abs(target))
+    if !iszero(delta) && (tiny || nearby)
         target = integrator.t + copysign(max(abs(integrator.t), 1.0), delta)
         steps = Ref(Clong(-1))
-        get_iters!(integrator, steps)
+        CVodeGetNumSteps(integrator.mem, steps)
         if tiny && steps[] > 0
-            # CVODES also uses a product to limit an already proposed step.
-            # Start from the last accepted state when that test can underflow.
-            integrator.flag = CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
-            integrator.flag < 0 && return
-            integrator.flag = set_stop_time(integrator, tstop)
-            integrator.flag < 0 && return
-            steps[] = 0
+            # Keep the native step history unless the step CVODES will try
+            # next can pass the stop without its own check noticing.
+            hnext = Ref(0.0)
+            tn = Ref(0.0)
+            CVodeGetCurrentStep(integrator.mem, hnext)
+            CVodeGetCurrentTime(integrator.mem, tn)
+            if overshoot_unchecked(tn[], hnext[], tstop)
+                restart_cvode_for_stop!(integrator, tstop) || return
+                steps[] = 0
+                init_step = copysign(min(abs(hnext[]), abs(delta)), delta)
+                reset_step = true
+            end
         end
         # Older CVODES also rejects a nearby stop when estimating h0.
         # At tiny distances its overshoot product can underflow, so clamp
         # the initial step and minimum here as CVODES normally does itself.
         h = integrator.initial_step
-        reset_step = iszero(steps[]) && (iszero(h) || (tiny && abs(h) > abs(delta) && signbit(h) == signbit(delta)))
+        if !reset_step && iszero(steps[])
+            reset_step = if iszero(h)
+                iszero(delta * delta) || nearby
+            else
+                overshoot_unchecked(integrator.t, h, tstop)
+            end
+        end
         reset_min = tiny && integrator.minimum_step > abs(delta)
     end
     reset_min && CVodeSetMinStep(integrator.mem, 0.0)
-    reset_step && CVodeSetInitStep(integrator.mem, delta)
+    reset_step && CVodeSetInitStep(integrator.mem, init_step)
     try
         integrator.flag = CVode(
             integrator.mem, target, integrator.u_nvec, integrator.tout,
@@ -1823,7 +1861,9 @@ function set_stop_time(integrator::IDAIntegrator, tstop)
 end
 
 function get_iters!(integrator::CVODEIntegrator, iters)
-    return CVodeGetNumSteps(integrator.mem, iters)
+    flag = CVodeGetNumSteps(integrator.mem, iters)
+    iters[] += integrator.restart_steps
+    return flag
 end
 # Dispatch for ARKStep (implicit methods)
 function get_iters!(
@@ -1982,13 +2022,13 @@ function fill_stats!(integrator::CVODEIntegrator)
     mem = integrator.mem
     tmp = Ref(Clong(-1))
     CVodeGetNumRhsEvals(mem, tmp)
-    stats.nf = tmp[]
+    stats.nf = tmp[] + integrator.restart_rhs
     CVodeGetNumLinSolvSetups(mem, tmp)
     stats.nw = tmp[]
     CVodeGetNumErrTestFails(mem, tmp)
-    stats.nreject = tmp[]
+    stats.nreject = tmp[] + integrator.restart_rejects
     CVodeGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[] + integrator.restart_steps - stats.nreject
     CVodeGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     CVodeGetNumNonlinSolvConvFails(mem, tmp)

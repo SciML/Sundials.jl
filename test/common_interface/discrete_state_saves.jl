@@ -507,6 +507,43 @@ end
     @test integ.u == [3.0]
 end
 
+@testset "CVODE keeps its step history near short stops" for alg in (CVODE_BDF(), CVODE_Adams()), e in (-520, -537)
+    s = 2.0^e
+    rhs! = (du, u, p, t) -> (du[1] = cos(t / s) / s; nothing)
+    tols = (abstol = 1.0e-10, reltol = 1.0e-10)
+    for dt in (nothing, s / 1024)
+        sol = solve(ODEProblem(rhs!, [0.0], (0.0, s)), alg; dt, tstops = [s], tols...)
+        @test successful_retcode(sol)
+        @test sol.t[end] == s
+        @test abs(sol.u[end][1] - sin(1.0)) < 1.0e-7
+        @test sol.stats.naccept < 300
+        @test length(sol.t) < 300
+    end
+
+    integ = init(ODEProblem(rhs!, [0.0], (0.0, s)), alg; dt = s / 1024, tstops = [s], tols...)
+    nsteps = 0
+    while integ.t != s && nsteps < 1000
+        step!(integ)
+        nsteps += 1
+    end
+    @test integ.t == s
+    @test nsteps < 300
+    @test abs(integ.u[1] - sin(1.0)) < 1.0e-7
+
+    # Each stop that restarts CVODES must keep counting toward maxiters.
+    nstops = 40
+    maxiters = 12
+    prob = ODEProblem(rhs!, [0.0], (0.0, nstops * s))
+    sol = solve(prob, alg; dt = s, dtmax = s, tstops = s .* (1:nstops), maxiters, abstol = 0.1, reltol = 0.1)
+    @test sol.retcode == SciMLBase.ReturnCode.MaxIters
+    @test 2s < sol.t[end] < nstops * s
+    @test sol.stats.naccept + sol.stats.nreject == maxiters
+    sol = solve(prob, alg; dt = s, dtmax = s, tstops = s .* (1:nstops), abstol = 0.1, reltol = 0.1)
+    @test successful_retcode(sol)
+    @test sol.t[end] == nstops * s
+    @test sol.stats.naccept + sol.stats.nreject > maxiters
+end
+
 @testset "Neighboring CVODE stops preserve the state" for alg in (CVODE_BDF(), CVODE_Adams()), dt in (nothing, 0.25)
     rhs! = (du, u, p, t) -> (du[1] = 2.0^53; nothing)
     F = ODEFunction{true, SciMLBase.FullSpecialize}
