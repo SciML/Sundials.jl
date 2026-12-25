@@ -36,6 +36,21 @@ reinit!(integrator, [-1.0]) # negative initial condition > negative u > Success!
 sol2 = solve!(integrator)
 @test sol2.retcode == ReturnCode.Success
 
+# A view of the live state changes when the solver copies it, and the first save has to match the solver
+@testset "reinit! from a view of the live state: $(nameof(typeof(alg)))" for alg in (
+            CVODE_BDF(), CVODE_Adams(), ARKODE(), IDA(),
+        ), (save_idxs, saved) in ((nothing, [3.0, 1.0]), ([1], [3.0]))
+    prob = if alg isa IDA
+        DAEProblem((r, du, u, p, t) -> copyto!(r, du), [0.0, 0.0], [1.0, 3.0], (0.0, 1.0))
+    else
+        ODEProblem((du, u, p, t) -> fill!(du, 0.0), [1.0, 3.0], (0.0, 1.0))
+    end
+    integrator = init(prob, alg; save_start = true, save_idxs)
+    reinit!(integrator, view(integrator.u, 2:-1:1))
+    @test integrator.u == [3.0, 1.0]
+    @test integrator.sol.u == [saved]
+end
+
 prob = ODEProblem(f_terminate, [-1.0], (0.0, 1.0)) # negative initial condition > negative u > Success!
 integrator = init(prob, CVODE_BDF(); callback = terminate_if_u_pos)
 sol3 = solve!(integrator)
