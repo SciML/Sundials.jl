@@ -113,6 +113,30 @@ end
     @test isempty(sys.starts)
 end
 
+@testset "Save before callback initialization" for alg in (
+        CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit()),
+    )
+    sys = SaveRecorder(Tuple{Union{Nothing, Int}, Float64, Float64, Bool}[], true)
+    f = ODEFunction((du, u, p, t) -> fill!(du, 0.0); sys)
+    prob = ODEProblem(f, [1.0], (0.0, 0.5), [2.0])
+    function bump(c, u, t, integ)
+        integ.p[1] += 1
+        return nothing
+    end
+    cb = DiscreteCallback((u, t, i) -> false, identity; initialize = bump)
+    integ = init(prob, alg; callback = cb, save_start = true, dense = false)
+    @test integ.sol.t == [0.0, 0.0]
+    @test sys.starts == [(0.0, 2.0)]
+    @test sys.slots == [(2, 0.0, 3.0, false)]
+    empty!(sys.starts)
+    empty!(sys.slots)
+    integ.p[1] = 5.0
+    reinit!(integ, [1.0]; erase_sol = true, reinit_callbacks = true)
+    @test integ.sol.t == [0.0, 0.0]
+    @test sys.starts == [(0.0, 5.0)]
+    @test sys.slots == [(2, 0.0, 6.0, false)]
+end
+
 struct RestartClock
     spans::Vector{Tuple{Float64, Float64}}
 end
