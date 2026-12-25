@@ -1,4 +1,5 @@
 using Sundials, Test
+import SciMLBase
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 
 prob = prob_ode_linear
@@ -147,3 +148,15 @@ sol = solve(prob, CVODE_BDF())
 
 sol = solve(prob2, CVODE_BDF(); maxiters = 1)
 @test length(sol.t) == 2
+
+@testset "Float32 time with AutoSpecialize" for alg in (CVODE_BDF(), CVODE_Adams())
+    float_time_rhs!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    for T in (Float32, Float64), S in (SciMLBase.FullSpecialize, SciMLBase.AutoSpecialize)
+        f = ODEFunction{true, S}(float_time_rhs!)
+        prob = ODEProblem(f, [1.0], (zero(T), T(0.5)), [2.0])
+        @test let sol = solve(prob, alg)
+            successful_retcode(sol) &&
+                isapprox(sol.u[end][1], exp(-0.5); rtol = 1.0e-3)
+        end
+    end
+end
