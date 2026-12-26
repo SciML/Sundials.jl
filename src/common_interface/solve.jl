@@ -190,6 +190,7 @@ function SciMLBase.__init(
         stop_at_next_tstop = false,
         userdata = nothing,
         alias_u0 = false,
+        initialize_save = true,
         initializealg = DefaultInit(),
         kwargs...
     ) where {
@@ -586,7 +587,7 @@ function SciMLBase.__init(
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
     save_start && record_discrete_start!(integrator)
-    initialize_callbacks!(integrator)
+    initialize_callbacks!(integrator, initialize_save)
     return integrator
 end # function solve
 

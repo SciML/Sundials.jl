@@ -123,3 +123,35 @@ prob = DAEProblem(fbv, du₀, u₀, tspan, p, differential_vars = differential_v
     @test sol.retcode == ReturnCode.Success
     @test nfired[] > 0
 end
+
+@testset "Callback initialization honors initialize_save" begin
+    function initialize_save_callback!(cb, u, t, integrator)
+        integrator.u[1] = 9.0
+        return nothing
+    end
+    callback = DiscreteCallback(
+        (u, t, integrator) -> false, integrator -> nothing;
+        initialize = initialize_save_callback!, save_positions = (false, true)
+    )
+    prob = ODEProblem((du, u, p, t) -> (du[1] = 0.0; nothing), [1.0], (0.0, 1.0))
+    for alg in (CVODE_BDF(), CVODE_Adams()), save_start in (false, true),
+            initialize_save in (false, true)
+        integ = init(
+            prob, alg; callback, save_start, initialize_save,
+            save_everystep = false, save_end = true
+        )
+        expected_u = Vector{Float64}[]
+        save_start && push!(expected_u, [1.0])
+        initialize_save && push!(expected_u, [9.0])
+        @test integ.u == [9.0]
+        @test integ.sol.u == expected_u
+        @test integ.sol.t == zeros(length(expected_u))
+        sol = solve!(integ)
+        @test successful_retcode(sol)
+        @test last(sol.u) == [9.0]
+    end
+    for alg in (CVODE_BDF(), CVODE_Adams())
+        integ = init(prob, alg; callback, save_start = false, save_everystep = false)
+        @test integ.sol.u == [[9.0]]
+    end
+end

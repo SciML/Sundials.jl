@@ -26,7 +26,6 @@ using SciMLBase: CallbackSet, CheckInit, ContinuousCallback, DAEFunction, DAEPro
     set_proposed_dt!, solve, solve!, step!, successful_retcode, terminate!, u_modified!
 using DiffEqBase: BrownFullBasicInit, DefaultInit, ShampineCollocationInit
 import Accessors: @reset
-import ArrayInterface
 import SymbolicIndexingInterface as SII
 import SymbolicIndexingInterface: ParameterIndexingProxy
 using DataStructures: DataStructures
@@ -38,7 +37,6 @@ using LinearAlgebra: LinearAlgebra
 import NonlinearSolveBase # Required for KINSOL definition to NonlinearSolve
 import LinearSolve # Required for initialization
 
-using Libdl: Libdl
 using CEnum: CEnum, @cenum
 
 const warnkeywords = (
@@ -97,9 +95,6 @@ const DBL_EPSILON = eps(Cdouble)
 const int64_t = Int64
 const MPI_DOUBLE = nothing
 const MPI_INT64_T = nothing
-macro SUNDIALS_F77_FUNC(name, NAME)
-    return Symbol(string(name) * "_64_")
-end
 
 const SPARSE_SOLVERS = (:KLU,)
 
