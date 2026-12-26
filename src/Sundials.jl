@@ -189,8 +189,10 @@ PrecompileTools.@compile_workload begin
     du₀ = [-0.04, 0.04, 0.0]
     tspan = (0.0, 100000.0)
     differential_vars = [true, true, false]
-    prob = DAEProblem(f, du₀, u₀, tspan, differential_vars = differential_vars)
-    sol = solve(prob, IDA())
+    for p in (NullParameters(), Float64[])
+        prob = DAEProblem(f, du₀, u₀, tspan, p, differential_vars = differential_vars)
+        solve(prob, IDA())
+    end
 
     prob = nothing
 end

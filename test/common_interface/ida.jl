@@ -1,5 +1,5 @@
 using Sundials, Test
-using SciMLBase: NoInit
+using SciMLBase: FullSpecialize, NoInit
 using DAEProblemLibrary: prob_dae_resrob
 using DiffEqCallbacks
 using DiffEqBase
@@ -175,3 +175,28 @@ sol = solve(prob, IDA(), initializealg = Sundials.BrownFullBasicInit())
 # test that the callback flipping p caused u[2] to get flipped.
 first_t = findfirst(isequal(0.5), sol.t)
 @test sol.u[first_t][2] ≈ -sol.u[first_t + 1][2]
+
+# The in-place residual is wrapped, so the integrator and the solution are compiled once
+# per argument types and not once per user function.
+@testset "Residual function does not specialize the integrator" begin
+    res1(out, du, u, p, t) = (out[1] = du[1] + u[1]; nothing)
+    res2(out, du, u, p, t) = (out[1] = du[1] + 2 * u[1]; nothing)
+    for p in (NullParameters(), [1.0])
+        prob1 = DAEProblem(res1, [-1.0], [1.0], (0.0, 1.0), p; differential_vars = [true])
+        prob2 = DAEProblem(res2, [-2.0], [1.0], (0.0, 1.0), p; differential_vars = [true])
+        integ1 = init(prob1, IDA())
+        integ2 = init(prob2, IDA())
+        @test typeof(integ1) === typeof(integ2)
+        sol1 = solve(prob1, IDA(); abstol = 1.0e-10, reltol = 1.0e-10)
+        sol2 = solve(prob2, IDA(); abstol = 1.0e-10, reltol = 1.0e-10)
+        @test typeof(sol1) === typeof(sol2)
+        @test sol1.retcode == ReturnCode.Success
+        @test sol1(1.0)[1] ≈ exp(-1) rtol = 1.0e-6
+        @test sol2(1.0)[1] ≈ exp(-2) rtol = 1.0e-6
+    end
+
+    # `FullSpecialize` asks for the residual to stay in the type
+    full = DAEFunction{true, FullSpecialize}(res1)
+    prob = DAEProblem(full, [-1.0], [1.0], (0.0, 1.0); differential_vars = [true])
+    @test solve(prob, IDA()).prob.f.f === res1
+end
