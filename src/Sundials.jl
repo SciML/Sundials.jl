@@ -2,6 +2,11 @@
 
 module Sundials
 
+# Load the packages whose methods invalidate other packages' compiled code first, so
+# that fewer compiled callers exist to invalidate when they load.
+using DataStructures: DataStructures
+using CEnum: CEnum, @cenum
+
 using DiffEqBase: DiffEqBase, get_tstops, get_tstops_array, initialize!, isinplace,
     DEVerbosity
 using SciMLLogging: SciMLLogging, Standard, @SciMLMessage
@@ -29,7 +34,6 @@ import Accessors: @reset
 import ArrayInterface
 import SymbolicIndexingInterface as SII
 import SymbolicIndexingInterface: ParameterIndexingProxy
-using DataStructures: DataStructures
 using Logging: Logging
 using SparseArrays: SparseArrays
 using LinearAlgebra: LinearAlgebra
@@ -39,7 +43,6 @@ import NonlinearSolveBase # Required for KINSOL definition to NonlinearSolve
 import LinearSolve # Required for initialization
 
 using Libdl: Libdl
-using CEnum: CEnum, @cenum
 
 const warnkeywords = (
     :isoutofdomain,
@@ -189,8 +192,10 @@ PrecompileTools.@compile_workload begin
     du₀ = [-0.04, 0.04, 0.0]
     tspan = (0.0, 100000.0)
     differential_vars = [true, true, false]
-    prob = DAEProblem(f, du₀, u₀, tspan, differential_vars = differential_vars)
-    sol = solve(prob, IDA())
+    for p in (NullParameters(), Float64[])
+        prob = DAEProblem(f, du₀, u₀, tspan, p, differential_vars = differential_vars)
+        solve(prob, IDA())
+    end
 
     prob = nothing
 end

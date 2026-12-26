@@ -1222,7 +1222,30 @@ end
 
 ## Solve for DAEs uses IDA
 
+# `AutoSpecialize` wraps in-place ODE right-hand sides behind a `FunctionWrapper` before
+# the solver runs, so the integrator is compiled once per argument types rather than
+# once per user function. DiffEqBase does not do this for DAE residuals, so do it here:
+# otherwise every new residual recompiles all of `__init`, `solve!` and the solution
+# machinery for IDA.
+_erase_residual(prob) = prob
+function _erase_residual(
+        prob::SciMLBase.DAEProblem{Vector{Float64}, Vector{Float64}, Tuple{Float64, Float64}, true}
+    )
+    f = prob.f
+    (SciMLBase.specialization(f) === SciMLBase.AutoSpecialize && !SciMLBase.isfunctionwrapper(f.f)) ||
+        return prob
+    wrapped = SciMLBase.wrapfun_iip(f.f, (prob.u0, prob.du0, prob.u0, prob.p, prob.tspan[1]))
+    return remake(prob; f = remake(f; f = wrapped))
+end
+
 function SciMLBase.__init(
+        prob::SciMLBase.AbstractDAEProblem, alg::SundialsDAEAlgorithm,
+        timeseries = [], ts = [], ks = []; kwargs...
+    )
+    return __init_ida(_erase_residual(prob), alg, timeseries, ts, ks; kwargs...)
+end
+
+function __init_ida(
         prob::SciMLBase.AbstractDAEProblem{
             uType, duType, tupType,
             isinplace,
