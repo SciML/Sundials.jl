@@ -5,7 +5,6 @@ authors = ["Chris Rackauckas <accounts@chrisrackauckas.com>"]
 
 [deps]
 Accessors = "7d9f7c33-5ae7-4f3b-8dc6-eff91059b697"
-ArrayInterface = "4fba245c-0d91-5ea0-9b3e-6abc04ee57a9"
 CEnum = "fa961155-64e5-5f13-b03f-caf6b980ea82"
 DataStructures = "864edb3b-99cc-5e75-8d2d-829cb0a9cfe8"
 DiffEqBase = "2b5f629d-d688-5b77-993f-72d75c75574e"
@@ -32,7 +31,6 @@ FixedSizeArraysExt = "FixedSizeArrays"
 ADTypes = "1"
 Accessors = "0.1.44"
 AlgebraicMultigrid = "2"
-ArrayInterface = "7.25"
 CEnum = "0.5, 1.0"
 DAEProblemLibrary = "0.1"
 DataStructures = "0.19.5"
