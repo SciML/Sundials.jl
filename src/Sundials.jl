@@ -38,7 +38,6 @@ using LinearAlgebra: LinearAlgebra
 import NonlinearSolveBase # Required for KINSOL definition to NonlinearSolve
 import LinearSolve # Required for initialization
 
-using Libdl: Libdl
 using CEnum: CEnum, @cenum
 
 const warnkeywords = (
