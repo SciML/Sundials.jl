@@ -37,8 +37,6 @@ end
     @safetestset "IDAS Adjoint" begin
         include("idas_adjoint.jl")
     end
-    # Commented out because still uses the syntax from Grid which is a deprecated package
-    #@testset "Cable IDA Direct" begin include("ida_Cable.jl") end
 end
 
 @testset "ARK" begin
