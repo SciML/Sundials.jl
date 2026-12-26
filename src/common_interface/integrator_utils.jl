@@ -200,6 +200,14 @@ function save_value!(
     return push!(save_array, save)
 end
 
+reset_restart_counts!(::AbstractSundialsIntegrator) = nothing
+function reset_restart_counts!(integrator::CVODEIntegrator)
+    integrator.restart_steps = 0
+    integrator.restart_rejects = 0
+    integrator.restart_rhs = 0
+    return nothing
+end
+
 function handle_callback_modifiers!(integrator::CVODEIntegrator)
     return CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
 end
@@ -477,6 +485,7 @@ function DiffEqBase.reinit!(
     end
 
     integrator.u_modified = false
+    reset_restart_counts!(integrator)
     handle_callback_modifiers!(integrator)
 
     if !erase_sol
