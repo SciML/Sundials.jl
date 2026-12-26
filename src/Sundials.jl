@@ -26,7 +26,6 @@ using SciMLBase: CallbackSet, CheckInit, ContinuousCallback, DAEFunction, DAEPro
     set_proposed_dt!, solve, solve!, step!, successful_retcode, terminate!, u_modified!
 using DiffEqBase: BrownFullBasicInit, DefaultInit, ShampineCollocationInit
 import Accessors: @reset
-import ArrayInterface
 import SymbolicIndexingInterface as SII
 import SymbolicIndexingInterface: ParameterIndexingProxy
 using DataStructures: DataStructures
