@@ -242,20 +242,6 @@ Base.isempty(h::NonLinSolHandle) = h.destroyed
 
 ##################################################################
 #
-# Convenience typealiases for Sundials handles
-#
-##################################################################
-
-const CVODEh = Handle{CVODEMem}
-const ARKSteph = Handle{ARKStepMem}
-const ERKSteph = Handle{ERKStepMem}
-const MRISteph = Handle{MRIStepMem}
-const MRIStepInnerStepperh = Handle{MRIStepInnerStepperMem}
-const KINh = Handle{KINMem}
-const IDAh = Handle{IDAMem}
-
-##################################################################
-#
 # Handle for SUNContext with automatic cleanup
 #
 ##################################################################
