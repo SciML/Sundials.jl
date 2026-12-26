@@ -97,9 +97,6 @@ const DBL_EPSILON = eps(Cdouble)
 const int64_t = Int64
 const MPI_DOUBLE = nothing
 const MPI_INT64_T = nothing
-macro SUNDIALS_F77_FUNC(name, NAME)
-    return Symbol(string(name) * "_64_")
-end
 
 const SPARSE_SOLVERS = (:KLU,)
 
