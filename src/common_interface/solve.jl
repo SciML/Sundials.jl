@@ -582,9 +582,9 @@ function SciMLBase.__init(
         0.0,
         initializealg,
         ctx_handle,
-        0,
-        0,
-        0
+        Clong(0),
+        Clong(0),
+        Clong(0)
     )
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && CVodeReInit(integrator.mem, integrator.t, integrator.u_nvec)
