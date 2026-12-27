@@ -446,6 +446,9 @@ function DiffEqBase.reinit!(
     integrator.opts.tstops = tstops_internal
     integrator.opts.saveat = saveat_internal
 
+    integrator.u_modified = false
+    handle_callback_modifiers!(integrator)
+
     if erase_sol
         if integrator.opts.save_start
             resize_start = 1
@@ -459,9 +462,9 @@ function DiffEqBase.reinit!(
             if integrator.opts.save_idxs === nothing
                 # The caller can restart from integrator.u itself. Keep
                 # the initial save separate from the live solver buffer.
-                integrator.sol.u[1] = copy(u0)
+                integrator.sol.u[1] = copy(integrator.u)
             else
-                u_initial = u0[integrator.opts.save_idxs]
+                u_initial = integrator.u[integrator.opts.save_idxs]
                 integrator.sol.u[1] = u_initial
             end
         end
@@ -469,9 +472,6 @@ function DiffEqBase.reinit!(
             resize!(integrator.sol.u_analytic, 0)
         end
     end
-
-    integrator.u_modified = false
-    handle_callback_modifiers!(integrator)
 
     if !erase_sol
         record_discrete_state!(integrator, nothing)

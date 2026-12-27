@@ -175,3 +175,31 @@ sol = solve(prob, IDA(), initializealg = Sundials.BrownFullBasicInit())
 # test that the callback flipping p caused u[2] to get flipped.
 first_t = findfirst(isequal(0.5), sol.t)
 @test sol.u[first_t][2] ≈ -sol.u[first_t + 1][2]
+
+@testset "Consistent IDA restart save" begin
+    function restart_residual!(res, du, u, p, t)
+        res[1] = du[1] + u[1]
+        res[2] = u[2] - u[1]
+        return nothing
+    end
+    prob = DAEProblem(
+        restart_residual!, [-1.0, 0.0], [1.0, 1.0], (0.0, 0.5);
+        differential_vars = [true, false]
+    )
+
+    @testset "save_idxs = $save_idxs" for save_idxs in (nothing, [2], 2)
+        integ = init(prob, IDA(); initializealg = BrownFullBasicInit(), save_start = true, save_idxs)
+        expected = save_idxs === nothing ? [1.0, 1.0] : [1.0, 1.0][save_idxs]
+
+        reinit!(integ, [1.0, 2.0]; t0 = 0.125, reinit_callbacks = false)
+        @test integ.u ≈ [1.0, 1.0]
+        @test only(integ.sol.t) == 0.125
+        @test only(integ.sol.u) ≈ expected
+
+        saved = deepcopy(integ.sol.u)
+        reinit!(integ, [1.0, 3.0]; t0 = 0.25, erase_sol = false, reinit_callbacks = false)
+        @test integ.u ≈ [1.0, 1.0]
+        @test only(integ.sol.t) == 0.125
+        @test integ.sol.u == saved
+    end
+end
