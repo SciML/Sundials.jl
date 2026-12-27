@@ -1912,10 +1912,7 @@ function DiffEqBase.solve!(
         )
         push!(integrator.sol.t, tend)
         if integrator.opts.dense
-            save_value!(
-                integrator.sol.interp.du, get_du(integrator), uType,
-                integrator.opts.save_idxs
-            )
+            save_derivative!(integrator, uType)
         end
         record_discrete_state!(integrator; finalizing = true)
     end

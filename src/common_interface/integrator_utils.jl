@@ -170,16 +170,20 @@ function DiffEqBase.savevalues!(
         )
         push!(integrator.sol.t, integrator.t)
         if integrator.opts.dense
-            tmp = DiffEqBase.get_du(integrator)
-            save_value!(
-                integrator.sol.interp.du, tmp, uType,
-                integrator.opts.save_idxs
-            )
+            save_derivative!(integrator, uType)
         end
         record_discrete_state!(integrator)
     end
     savedexactly = !isempty(integrator.sol.t) && last(integrator.sol.t) == integrator.t
     return saved, savedexactly
+end
+
+@inline function save_derivative!(integrator::AbstractSundialsIntegrator, uType)
+    make_copy = !(integrator isa Union{CVODEIntegrator, ARKODEIntegrator})
+    return save_value!(
+        integrator.sol.interp.du, DiffEqBase.get_du(integrator), uType,
+        integrator.opts.save_idxs, make_copy
+    )
 end
 
 function save_value!(save_array, val, ::Type{<:Number}, save_idxs, make_copy::Bool = true)

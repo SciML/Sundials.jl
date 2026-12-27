@@ -44,4 +44,9 @@ end
             @test length(JET.get_reports(rep)) == 0
         end
     end
+    @testset "Dense derivative save" begin
+        prob = ODEProblem((du, u, p, t) -> (du .= .-u), [1.0], (0.0, 1.0))
+        integrator = init(prob, CVODE_BDF())
+        JET.@test_opt target_modules = (Sundials,) Sundials.save_derivative!(integrator, Vector{Float64})
+    end
 end
