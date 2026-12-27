@@ -443,6 +443,7 @@ function DiffEqBase.reinit!(
         eltype(clock_span)
     )
 
+    integrator.tdir = tdir
     integrator.opts.tstops = tstops_internal
     integrator.opts.saveat = saveat_internal
 

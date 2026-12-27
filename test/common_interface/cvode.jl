@@ -1,4 +1,5 @@
 using Sundials, Test
+import SciMLBase
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 
 prob = prob_ode_linear
@@ -147,3 +148,26 @@ sol = solve(prob, CVODE_BDF())
 
 sol = solve(prob2, CVODE_BDF(); maxiters = 1)
 @test length(sol.t) == 2
+
+@testset "CVODE restart direction" begin
+    function unit_rate!(du, u, p, t)
+        du[1] = 1.0
+        return nothing
+    end
+
+    prob = ODEProblem(unit_rate!, [0.0], (0.0, 1.0))
+    for alg in (CVODE_BDF(), CVODE_Adams())
+        @testset "$(typeof(alg))" begin
+            integrator = init(prob, alg; dense = false, abstol = 1.0e-8, reltol = 1.0e-8)
+            solve!(integrator)
+            for (t0, tf) in ((1.0, 0.0), (0.0, 1.0))
+                reinit!(integrator, [t0]; t0, tf, tstops = [0.5])
+                sol = solve!(integrator)
+                @test SciMLBase.successful_retcode(sol)
+                @test 0.5 in sol.t
+                @test sol.t[end] == tf
+                @test isapprox(sol.u[end][1], tf; atol = 1.0e-8)
+            end
+        end
+    end
+end
