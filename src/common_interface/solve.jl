@@ -252,6 +252,10 @@ function SciMLBase.__init(
         f! = (du, u, p, t) -> (du .= prob.f(first(u), p, t); Cint(0))
     elseif !isinplace
         f! = (du, u, p, t) -> (du .= prob.f(u, p, t); Cint(0))
+    elseif prob.f isa ODEFunction && SciMLBase.specialization(prob.f) === SciMLBase.AutoSpecialize &&
+            !(first(prob.tspan) isa Float64)
+        # The AutoSpecialize RHS wrapper expects the original time type.
+        f! = SciMLBase.unwrapped_f(prob.f)
     else # Then it's an in-place function on an abstract array
         f! = prob.f
     end
