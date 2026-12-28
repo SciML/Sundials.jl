@@ -434,7 +434,7 @@ function DiffEqBase.reinit!(
     integrator.t = t0
     integrator.tprev = t0
 
-    tdir = sign(tspan[2] - tspan[1])
+    tdir = tspan[1] == tspan[2] ? integrator.tdir : sign(tspan[2] - tspan[1])
 
     tstops_internal,
         saveat_internal = tstop_saveat_disc_handling(
