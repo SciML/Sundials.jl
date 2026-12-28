@@ -210,3 +210,79 @@ end
         @test sol.u[end][1] ≈ target atol = 1.0e-8
     end
 end
+
+# https://github.com/SciML/Sundials.jl/issues/622
+@testset "scalar save_idxs without the initial save" begin
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit())),
+            idx in (1, 2, [1], [2])
+
+        prob = ODEProblem((du, u, p, t) -> fill!(du, 2.0), [1.0, 3.0], (0.0, 1.0))
+        sol = solve(prob, alg; save_idxs = idx, save_start = false, save_everystep = false)
+        @test sol.t == [1.0]
+        @test only(sol.u) ≈ [3.0, 5.0][idx]
+    end
+end
+
+@testset "save_idxs at the endpoint, dense and saveat" begin
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit())),
+            idx in (2, [2])
+
+        prob = ODEProblem(
+            (du, u, p, t) -> (du[1] = 2.0; du[2] = -1.0), [1.0, 3.0], (0.0, 1.0)
+        )
+        sol = solve(
+            prob, alg; save_idxs = idx, save_start = false, save_everystep = false,
+            dense = true
+        )
+        @test sol.t == [1.0]
+        @test only(sol.u) ≈ [3.0, 2.0][idx]
+        @test only(sol.interp.du) ≈ [2.0, -1.0][idx]
+
+        sol = solve(
+            prob, alg; save_idxs = idx, save_start = false, saveat = [0.5], save_end = true
+        )
+        @test sol.t == [0.5, 1.0]
+        @test sol.u ≈ [[2.0, 2.5][idx], [3.0, 2.0][idx]]
+
+        sol = solve(prob, alg; save_idxs = idx, save_everystep = false)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u[1] ≈ [1.0, 3.0][idx]
+        @test sol.u[end] ≈ [3.0, 2.0][idx]
+    end
+end
+
+@testset "scalar ODE state with a collection save_idxs" begin
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit()))
+        prob = ODEProblem((u, p, t) -> 2.0, 1.0, (0.0, 1.0))
+
+        # Without the initial save the storage holds the projected scalar values.
+        sol = solve(prob, alg; save_idxs = [1], save_start = false, saveat = [0.5, 1.0])
+        @test sol.t == [0.5, 1.0]
+        @test sol.u ≈ [2.0, 3.0]
+        @test SciMLBase.successful_retcode(sol)
+
+        # With the initial save the storage holds the one-element collections;
+        # the initial, scheduled and endpoint saves must all write into it.
+        sol = solve(
+            prob, alg; save_idxs = [1], save_start = true, save_everystep = false,
+            dense = true
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u ≈ [[1.0], [3.0]]
+        @test sol.interp.du ≈ [[2.0], [2.0]]
+
+        sol = solve(
+            prob, alg; save_idxs = [1], save_start = true, saveat = [0.5], save_end = true
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test sol.u ≈ [[1.0], [2.0], [3.0]]
+
+        # An integer selector keeps the scalar representation.
+        sol = solve(prob, alg; save_idxs = 1, save_start = true, save_everystep = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u ≈ [1.0, 3.0]
+    end
+end

@@ -498,8 +498,15 @@ function SciMLBase.__init(
             end
         end
     else
-        ures = Vector{uType}()
-        dures = Vector{uType}()
+        if uType <: Number || save_idxs === nothing
+            ures = Vector{uType}()
+            dures = Vector{uType}()
+        else
+            # The saved values are projected by save_idxs, so the storage has
+            # to use the projected type even when the initial save is disabled.
+            ures = Vector{typeof(u0[save_idxs])}()
+            dures = Vector{typeof(u0[save_idxs])}()
+        end
     end
 
     # build_solution invokes the provider once, with its requested clock.
@@ -1115,8 +1122,15 @@ function SciMLBase.__init(
             end
         end
     else
-        ures = Vector{uType}()
-        dures = Vector{uType}()
+        if uType <: Number || save_idxs === nothing
+            ures = Vector{uType}()
+            dures = Vector{uType}()
+        else
+            # The saved values are projected by save_idxs, so the storage has
+            # to use the projected type even when the initial save is disabled.
+            ures = Vector{typeof(u0[save_idxs])}()
+            dures = Vector{typeof(u0[save_idxs])}()
+        end
     end
 
     sol = SciMLBase.build_solution(
@@ -1869,7 +1883,13 @@ function DiffEqBase.solve!(
         integrator::AbstractSundialsIntegrator; early_free = false,
         calculate_error = false
     )
-    uType = eltype(integrator.sol.u)
+    uType = typeof(integrator.sol.prob.u0)
+    if uType <: Number
+        # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
+        # the initial save allocates the representation, so dispatch on the
+        # element type of the solution storage.
+        uType = eltype(integrator.sol.u)
+    end
     iters = Ref(Clong(-1))
     handle_pending_modifications!(integrator)
     while !isempty(integrator.opts.tstops)
