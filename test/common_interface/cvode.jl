@@ -171,3 +171,16 @@ sol = solve(prob2, CVODE_BDF(); maxiters = 1)
         end
     end
 end
+
+@testset "CVODE AutoSpecialize with Float32 time" begin
+    rhs!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    @testset "$alg, $T" for alg in (CVODE_BDF(), CVODE_Adams()), T in (Float32, Float64)
+        for S in (Sundials.SciMLBase.FullSpecialize, Sundials.SciMLBase.AutoSpecialize)
+            f = ODEFunction{true, S}(rhs!)
+            prob = ODEProblem(f, [1.0], (zero(T), T(0.5)), [2.0])
+            sol = solve(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+            @test successful_retcode(sol)
+            @test sol.u[end][1] ≈ exp(-0.5) rtol = 1.0e-6
+        end
+    end
+end
