@@ -446,18 +446,18 @@ function DiffEqBase.reinit!(
     integrator.opts.tstops = tstops_internal
     integrator.opts.saveat = saveat_internal
 
+    if erase_sol
+        resize!(integrator.sol.u, 0)
+        resize!(integrator.sol.t, 0)
+    end
+
     integrator.u_modified = false
     handle_callback_modifiers!(integrator)
 
     if erase_sol
         if integrator.opts.save_start
-            resize_start = 1
-        else
-            resize_start = 0
-        end
-        resize!(integrator.sol.u, resize_start)
-        resize!(integrator.sol.t, resize_start)
-        if integrator.opts.save_start
+            resize!(integrator.sol.u, 1)
+            resize!(integrator.sol.t, 1)
             integrator.sol.t[1] = t0
             if integrator.opts.save_idxs === nothing
                 # The caller can restart from integrator.u itself. Keep
