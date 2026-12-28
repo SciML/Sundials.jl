@@ -184,3 +184,29 @@ end
         end
     end
 end
+
+@testset "CVODE zero-width restart continuation" begin
+    unit_rate!(du, u, p, t) = (du[1] = 1.0; nothing)
+    for alg in (CVODE_BDF(), CVODE_Adams()), start in (0.0, 2.0)
+        prob = ODEProblem(unit_rate!, [start], (start, 1.0))
+        integrator = init(prob, alg; dense = false, abstol = 1.0e-8, reltol = 1.0e-8)
+        solve!(integrator)
+        reinit!(integrator, [1.0]; t0 = 1.0, tf = 1.0)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.u[end][1] ≈ 1.0 atol = 1.0e-8
+        target = 2.0 - start
+        add_tstop!(integrator, target)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == target
+        @test sol.u[end][1] ≈ target atol = 1.0e-8
+
+        reinit!(integrator, [1.0]; t0 = 1.0, tf = target)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == target
+        @test sol.u[end][1] ≈ target atol = 1.0e-8
+    end
+end
