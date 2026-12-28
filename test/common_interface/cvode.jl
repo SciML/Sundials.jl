@@ -1,4 +1,5 @@
 using Sundials, Test
+import SciMLBase
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 
 prob = prob_ode_linear
@@ -148,6 +149,29 @@ sol = solve(prob, CVODE_BDF())
 sol = solve(prob2, CVODE_BDF(); maxiters = 1)
 @test length(sol.t) == 2
 
+@testset "CVODE restart direction" begin
+    function unit_rate!(du, u, p, t)
+        du[1] = 1.0
+        return nothing
+    end
+
+    prob = ODEProblem(unit_rate!, [0.0], (0.0, 1.0))
+    for alg in (CVODE_BDF(), CVODE_Adams())
+        @testset "$(typeof(alg))" begin
+            integrator = init(prob, alg; dense = false, abstol = 1.0e-8, reltol = 1.0e-8)
+            solve!(integrator)
+            for (t0, tf) in ((1.0, 0.0), (0.0, 1.0))
+                reinit!(integrator, [t0]; t0, tf, tstops = [0.5])
+                sol = solve!(integrator)
+                @test SciMLBase.successful_retcode(sol)
+                @test 0.5 in sol.t
+                @test sol.t[end] == tf
+                @test isapprox(sol.u[end][1], tf; atol = 1.0e-8)
+            end
+        end
+    end
+end
+
 @testset "CVODE AutoSpecialize with Float32 time" begin
     rhs!(du, u, p, t) = (du[1] = -u[1]; nothing)
     @testset "$alg, $T" for alg in (CVODE_BDF(), CVODE_Adams()), T in (Float32, Float64)
@@ -158,5 +182,31 @@ sol = solve(prob2, CVODE_BDF(); maxiters = 1)
             @test successful_retcode(sol)
             @test sol.u[end][1] ≈ exp(-0.5) rtol = 1.0e-6
         end
+    end
+end
+
+@testset "CVODE zero-width restart continuation" begin
+    unit_rate!(du, u, p, t) = (du[1] = 1.0; nothing)
+    for alg in (CVODE_BDF(), CVODE_Adams()), start in (0.0, 2.0)
+        prob = ODEProblem(unit_rate!, [start], (start, 1.0))
+        integrator = init(prob, alg; dense = false, abstol = 1.0e-8, reltol = 1.0e-8)
+        solve!(integrator)
+        reinit!(integrator, [1.0]; t0 = 1.0, tf = 1.0)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.u[end][1] ≈ 1.0 atol = 1.0e-8
+        target = 2.0 - start
+        add_tstop!(integrator, target)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == target
+        @test sol.u[end][1] ≈ target atol = 1.0e-8
+
+        reinit!(integrator, [1.0]; t0 = 1.0, tf = target)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == target
+        @test sol.u[end][1] ≈ target atol = 1.0e-8
     end
 end
