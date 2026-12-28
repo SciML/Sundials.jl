@@ -33,6 +33,22 @@ function c_bytes_per_solve(solve_once; warmup = 200, n = 1000, windows = 3)
     return minimum(growth)
 end
 
+function c_bytes_per_call_without_gc(f; warmup = 200, n = 1000)
+    for _ in 1:warmup
+        f()
+    end
+    was_enabled = GC.enable(false)
+    try
+        before = c_bytes_in_use()
+        for _ in 1:n
+            f()
+        end
+        return (c_bytes_in_use() - before) / n
+    finally
+        GC.enable(was_enabled)
+    end
+end
+
 neq = 200
 prob = ODEProblem(
     (du, u, p, t) -> (du .= .-p .* u), ones(neq), (0.0, 1.0), collect(range(0.1, 1.0; length = neq))
@@ -67,9 +83,13 @@ if has_mallinfo2
             step!(integ)
             out = similar(integ.u)
             t = integ.t
-            bytes = c_bytes_per_solve(() -> integ(out, t))
+            interpolate = () -> integ(out, t)
+            bytes = c_bytes_per_solve(interpolate)
             @info "C bytes per interpolation" alg bytes
             @test bytes < 64
+            bytes_without_gc = c_bytes_per_call_without_gc(interpolate)
+            @info "C bytes per interpolation with GC disabled" alg bytes_without_gc
+            @test bytes_without_gc < 64
         end
     end
 end

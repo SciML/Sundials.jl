@@ -101,3 +101,28 @@ Base.unsafe_convert(::Type{Ptr{Float64}}, x::WrappedVector) = pointer(x.data)
     @test integ(out, integ.t) === out
     @test out == integ(integ.t)
 end
+
+struct CconvertVector <: DenseVector{Float64}
+    data::Vector{Float64}
+end
+Base.size(x::CconvertVector) = size(x.data)
+Base.getindex(x::CconvertVector, i::Int) = x.data[i]
+Base.setindex!(x::CconvertVector, v, i::Int) = (x.data[i] = v)
+Base.cconvert(::Type{Ptr{Float64}}, x::CconvertVector) = x.data
+
+@testset "Interpolation with cconvert-only output buffers" begin
+    rhs!(du, u, p, t) = (du .= -u; nothing)
+    residual!(r, du, u, p, t) = (r .= du .+ u; nothing)
+    ode = ODEProblem(rhs!, [1.0, 2.0], tspan)
+    dae = DAEProblem(residual!, [-1.0, -2.0], [1.0, 2.0], tspan; differential_vars = [true, true])
+    for (prob, alg) in ((ode, CVODE_BDF()), (ode, ARKODE()), (ode, ARKODE(Sundials.Explicit())), (dae, IDA()))
+        integ = init(prob, alg)
+        step!(integ)
+        t = (integ.tprev + integ.t) / 2
+        expected = zeros(2)
+        out = CconvertVector(zeros(2))
+        @test integ(expected, t) === expected
+        @test integ(out, t) === out
+        @test out == expected
+    end
+end

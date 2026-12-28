@@ -35,8 +35,9 @@ abstract type AbstractSundialsIntegrator{algType} <:
 SciMLBase.AbstractODEIntegrator{algType, true, Vector{Float64}, Float64} end
 
 @inline function with_interpolation_nvector(f, out::DenseVector{realtype}, ctx::ContextHandle)
-    return GC.@preserve out ctx begin
-        nv = N_VMake_Serial(length(out), pointer(out), ctx.ctx)
+    cc = Base.cconvert(Ptr{realtype}, out)
+    return GC.@preserve out cc ctx begin
+        nv = N_VMake_Serial(length(out), Base.unsafe_convert(Ptr{realtype}, cc), ctx.ctx)
         nv == C_NULL && throw(OutOfMemoryError())
         try
             f(nv)
