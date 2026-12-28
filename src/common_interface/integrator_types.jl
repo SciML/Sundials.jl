@@ -78,6 +78,9 @@ mutable struct CVODEIntegrator{
     last_event_error::Float64
     initializealg::IA
     ctx_handle::ContextHandle
+    restart_steps::Clong
+    restart_rejects::Clong
+    restart_rhs::Clong
 end
 
 function (integrator::CVODEIntegrator)(
