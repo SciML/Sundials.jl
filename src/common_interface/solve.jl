@@ -1884,6 +1884,12 @@ function DiffEqBase.solve!(
         calculate_error = false
     )
     uType = typeof(integrator.sol.prob.u0)
+    if uType <: Number
+        # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
+        # the initial save allocates the representation, so dispatch on the
+        # element type of the solution storage.
+        uType = eltype(integrator.sol.u)
+    end
     iters = Ref(Clong(-1))
     handle_pending_modifications!(integrator)
     while !isempty(integrator.opts.tstops)

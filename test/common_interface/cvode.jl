@@ -254,9 +254,35 @@ end
 @testset "scalar ODE state with a collection save_idxs" begin
     for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit()))
         prob = ODEProblem((u, p, t) -> 2.0, 1.0, (0.0, 1.0))
+
+        # Without the initial save the storage holds the projected scalar values.
         sol = solve(prob, alg; save_idxs = [1], save_start = false, saveat = [0.5, 1.0])
         @test sol.t == [0.5, 1.0]
         @test sol.u ≈ [2.0, 3.0]
-        @test Sundials.SciMLBase.successful_retcode(sol)
+        @test SciMLBase.successful_retcode(sol)
+
+        # With the initial save the storage holds the one-element collections;
+        # the initial, scheduled and endpoint saves must all write into it.
+        sol = solve(
+            prob, alg; save_idxs = [1], save_start = true, save_everystep = false,
+            dense = true
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u ≈ [[1.0], [3.0]]
+        @test sol.interp.du ≈ [[2.0], [2.0]]
+
+        sol = solve(
+            prob, alg; save_idxs = [1], save_start = true, saveat = [0.5], save_end = true
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test sol.u ≈ [[1.0], [2.0], [3.0]]
+
+        # An integer selector keeps the scalar representation.
+        sol = solve(prob, alg; save_idxs = 1, save_start = true, save_everystep = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u ≈ [1.0, 3.0]
     end
 end
