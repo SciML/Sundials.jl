@@ -44,4 +44,12 @@ end
             @test length(JET.get_reports(rep)) == 0
         end
     end
+
+    @testset "Restart saveat heaps" begin
+        rhs!(du, u, p, t) = fill!(du, 0)
+        opts = init(ODEProblem(rhs!, [1.0], (0.0, 1.0)), CVODE_BDF()).opts
+        JET.@test_opt target_modules = (Sundials,) Sundials.rebuild_restart_heaps!(
+            opts, Float64[], Float64[], 0.0:0.25:1.0, 1.0, (0.0, 1.0), Float64
+        )
+    end
 end

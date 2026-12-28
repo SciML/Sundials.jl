@@ -1195,9 +1195,9 @@ function SciMLBase.__init(
     return integrator
 end # function solve
 
-function tstop_saveat_disc_handling(tstops, d_discontinuities, saveat, tdir, tspan, tType)
-    tstops_internal = DataStructures.BinaryMinHeap{tType}()
-    saveat_internal = DataStructures.BinaryMinHeap{tType}()
+function tstop_saveat_disc_handling(tstops, d_discontinuities, saveat, tdir, tspan, ::Type{T}) where {T}
+    tstops_internal = DataStructures.BinaryMinHeap{T}()
+    saveat_internal = DataStructures.BinaryMinHeap{T}()
 
     t0, tf = tspan
     tdir_t0 = tdir * t0
