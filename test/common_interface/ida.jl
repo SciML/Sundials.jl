@@ -203,3 +203,26 @@ first_t = findfirst(isequal(0.5), sol.t)
         @test integ.sol.u == saved
     end
 end
+
+@testset "OverrideInit endpoint-only restart" begin
+    function residual!(res, du, u, p, t)
+        res[1] = du[1] + u[1]
+        res[2] = u[2] - u[1]
+        return nothing
+    end
+    initprob = SciMLBase.NonlinearProblem((u, p) -> u .- 1.0, [0.5, 0.5])
+    initdata = SciMLBase.OverrideInitData(initprob, nothing, sol -> sol.u, nothing)
+    f = SciMLBase.DAEFunction{true}(residual!; initialization_data = initdata)
+    prob = DAEProblem(f, [-1.0, 0.0], [1.0, 1.0], (0.0, 0.5); differential_vars = [true, false])
+
+    @testset "save_idxs = $save_idxs" for save_idxs in (nothing, [1], 1)
+        integ = init(prob, IDA(); save_start = false, save_everystep = false, save_idxs)
+        solve!(integ)
+        endpoint = only(integ.sol.u)
+        saved_endpoint = deepcopy(endpoint)
+        reinit!(integ, [1.0, 1.0]; reinit_callbacks = false)
+        @test isempty(integ.sol.u)
+        @test isempty(integ.sol.t)
+        @test endpoint == saved_endpoint
+    end
+end
