@@ -55,6 +55,23 @@ if has_mallinfo2
             @test bytes < threshold
         end
     end
+
+    @testset "No C heap growth across repeated integrator interpolation" begin
+        residual!(r, du, u, p, t) = (r .= du .+ u; nothing)
+        dae = DAEProblem(residual!, [-1.0, -2.0], [1.0, 2.0], (0.0, 1.0); differential_vars = [true, true])
+        for (p, alg) in (
+                (prob, CVODE_BDF()), (prob, ARKODE(Sundials.Explicit())), (prob, ARKODE()),
+                (dae, IDA()),
+            )
+            integ = init(p, alg)
+            step!(integ)
+            out = similar(integ.u)
+            t = integ.t
+            bytes = c_bytes_per_solve(() -> integ(out, t))
+            @info "C bytes per interpolation" alg bytes
+            @test bytes < 64
+        end
+    end
 end
 
 @testset "Nonlinear solver is owned by the integrator" begin

@@ -47,6 +47,11 @@ end
     @test eltype(sol.u) === typeof(u0)
     @test sol.u[end] ≈ exp(p) .* u0 rtol = 1.0e-2
     @test sol(0.5) isa typeof(u0)
+    integ = init(prob, IDA())
+    step!(integ)
+    out = similar(u0)
+    @test integ(out, integ.t) === out
+    @test out == integ(integ.t)
 end
 
 @testset "NVector and unsafe_wrap_nvector" begin
@@ -90,4 +95,9 @@ Base.unsafe_convert(::Type{Ptr{Float64}}, x::WrappedVector) = pointer(x.data)
     @test sol.retcode == ReturnCode.Success
     @test eltype(sol.u) === WrappedVector
     @test sol.u[end] ≈ exp(p) .* u0 rtol = 1.0e-2
+    integ = init(sol.prob, alg)
+    step!(integ)
+    out = similar(u0)
+    @test integ(out, integ.t) === out
+    @test out == integ(integ.t)
 end

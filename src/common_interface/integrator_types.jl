@@ -34,6 +34,18 @@ end
 abstract type AbstractSundialsIntegrator{algType} <:
 SciMLBase.AbstractODEIntegrator{algType, true, Vector{Float64}, Float64} end
 
+@inline function with_interpolation_nvector(f, out::DenseVector{realtype}, ctx::ContextHandle)
+    return GC.@preserve out ctx begin
+        nv = N_VMake_Serial(length(out), pointer(out), ctx.ctx)
+        nv == C_NULL && throw(OutOfMemoryError())
+        try
+            f(nv)
+        finally
+            N_VDestroy_Serial(nv)
+        end
+    end
+end
+
 mutable struct CVODEIntegrator{
         uType,
         pType,
@@ -89,9 +101,9 @@ function (integrator::CVODEIntegrator)(
         return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
     end
     out = similar(integrator.u)
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag CVodeGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag CVodeGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : out[idxs]
 end
 
@@ -101,9 +113,9 @@ function (integrator::CVODEIntegrator)(
         deriv::Type{Val{T}} = Val{0};
         idxs = nothing
     ) where {T}
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag CVodeGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag CVodeGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : @view out[idxs]
 end
 
@@ -175,9 +187,9 @@ function (integrator::ARKODEIntegrator{
         return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
     end
     out = similar(integrator.u)
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag ARKStepGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag ARKStepGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : out[idxs]
 end
 
@@ -196,9 +208,9 @@ function (integrator::ARKODEIntegrator{
         return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
     end
     out = similar(integrator.u)
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag ERKStepGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag ERKStepGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : out[idxs]
 end
 
@@ -214,9 +226,9 @@ function (integrator::ARKODEIntegrator{
         N, pType, solType, algType, fType, UFType, JType, oType,
         LStype, Atype, MLStype, Mtype, CallbackCacheType, IA, T,
     }
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag ARKStepGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag ARKStepGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : @view out[idxs]
 end
 
@@ -232,9 +244,9 @@ function (integrator::ARKODEIntegrator{
         N, pType, solType, algType, fType, UFType, JType, oType,
         LStype, Atype, MLStype, Mtype, CallbackCacheType, IA, T,
     }
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag ERKStepGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag ERKStepGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : @view out[idxs]
 end
 # runic: on
@@ -296,9 +308,9 @@ function (integrator::IDAIntegrator)(
         return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
     end
     out = similar(integrator.u)
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag IDAGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag IDAGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : out[idxs]
 end
 
@@ -308,9 +320,9 @@ function (integrator::IDAIntegrator)(
         deriv::Type{Val{T}} = Val{0};
         idxs = nothing
     ) where {T}
-    out_nvec = NVector(vec(out), integrator.ctx_handle.ctx)
-    integrator.flag = @checkflag IDAGetDky(integrator.mem, t, Cint(T), out_nvec) false integrator.opts.verbose
-    copyto!(out, out_nvec.v)
+    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag IDAGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
+    end
     return idxs === nothing ? out : @view out[idxs]
 end
 function (integrator::IDAIntegrator)(
