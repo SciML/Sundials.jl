@@ -199,13 +199,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnlist)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnlist)
     end
 
     if prob.f.mass_matrix != LinearAlgebra.I
@@ -651,13 +645,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnlist)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnlist)
     end
 
     if reltol isa AbstractArray
@@ -1284,13 +1272,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnida)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnida)
     end
 
     if reltol isa AbstractArray
