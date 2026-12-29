@@ -1982,6 +1982,7 @@ end
 
 function fill_stats!(integrator::AbstractSundialsIntegrator) end
 
+# SUNDIALS counts successful steps separately from failed error tests.
 function fill_stats!(integrator::CVODEIntegrator)
     stats = integrator.sol.stats
     mem = integrator.mem
@@ -1993,7 +1994,7 @@ function fill_stats!(integrator::CVODEIntegrator)
     CVodeGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     CVodeGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     CVodeGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     CVodeGetNumNonlinSolvConvFails(mem, tmp)
@@ -2038,7 +2039,7 @@ function fill_stats!(
     ARKStepGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     ARKStepGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     integrator.alg.stiffness !== Explicit() && ARKStepGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     integrator.alg.stiffness !== Explicit() && ARKStepGetNumNonlinSolvConvFails(mem, tmp)
@@ -2083,7 +2084,7 @@ function fill_stats!(
     ERKStepGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     ERKStepGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     # No nonlinear solver iterations or convergence failures for explicit methods
     stats.nnonliniter = 0
     stats.nnonlinconvfail = 0
@@ -2102,7 +2103,7 @@ function fill_stats!(integrator::IDAIntegrator)
     IDAGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     IDAGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     IDAGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     IDAGetNumNonlinSolvConvFails(mem, tmp)
