@@ -76,3 +76,37 @@ end
     end
     @test integrator.u[1] ≈ 2 + (2 * (1 - exp(-4)) + 8) * exp(-4) rtol = 1.0e-6
 end
+
+@testset "Accepted steps with rejected error tests" begin
+    decay!(du, u, p, t) = (du[1] = -u[1])
+    half_decay!(du, u, p, t) = (du[1] = -u[1] / 2)
+    residual!(r, du, u, p, t) = (r[1] = du[1] + u[1])
+    ode = ODEProblem(decay!, [1.0], (0.0, 1.0))
+    imex = SplitODEProblem(half_decay!, half_decay!, [1.0], (0.0, 1.0))
+    dae = DAEProblem(residual!, [-1.0], [1.0], (0.0, 1.0))
+
+    # A large first step forces error test failures. Save only accepted steps and t0.
+    for (problem, alg, dt, tol) in (
+            (ode, CVODE_BDF(), 0.25, 1.0e-6),
+            (ode, CVODE_Adams(), 0.25, 1.0e-6),
+            (ode, ARKODE(Sundials.Implicit()), 1.0, 1.0e-8),
+            (imex, ARKODE(Sundials.Implicit()), 1.0, 1.0e-8),
+            (ode, ARKODE(Sundials.Explicit()), 1.0, 1.0e-8),
+            (dae, IDA(), 0.25, 1.0e-6),
+        )
+        sol = solve(problem, alg; dt, abstol = tol / 100, reltol = tol, save_everystep = true)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.nreject > 0
+        @test sol.stats.naccept == length(sol.t) - 1
+    end
+
+    # IDA can fail its error tests before the first successful step.
+    ramp!(r, du, u, p, t) = (r[1] = du[1] - t)
+    prob = DAEProblem(ramp!, [0.0], [1.0], (0.0, 1.0))
+    sol = solve(prob, IDA(); dt = 0.25, abstol = 1.0e-14, reltol = 1.0e-14)
+    @test sol.retcode == ReturnCode.Unstable
+    @test sol.t == [0.0]
+    @test sol.stats.nreject > 0
+    @test sol.stats.nnonlinconvfail == 0
+    @test sol.stats.naccept == 0
+end
