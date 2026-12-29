@@ -39,3 +39,28 @@ dae_prob = DAEProblem(
 )
 sol = solve(dae_prob, IDA(), verbose = false)
 @test sol.retcode == ReturnCode.Success
+
+@testset "Ignored solver keywords" begin
+    function decay!(du, u, p, t)
+        du[1] = -u[1]
+        return nothing
+    end
+    function decay_residual!(res, du, u, p, t)
+        res[1] = du[1] + u[1]
+        return nothing
+    end
+    ode = ODEProblem(decay!, [1.0], (0.0, 1.0))
+    dae = DAEProblem(decay_residual!, [-1.0], [1.0], (0.0, 1.0))
+    @testset "$alg" for (problem, alg) in ((ode, CVODE_BDF()), (ode, ARKODE()), (dae, IDA()))
+        opts = (; abstol = 1.0e-10, reltol = 1.0e-8)
+        control = solve(problem, alg; opts...)
+        @test control.retcode == ReturnCode.Success
+        @test only(control.u[end]) ≈ exp(-1.0) rtol = 1.0e-6
+        checked = @test_logs (:warn, r"The isoutofdomain argument is ignored") solve(
+            problem, alg; opts...,
+            isoutofdomain = (u, p, t) -> error("ignored keyword was called")
+        )
+        @test checked.retcode == ReturnCode.Success
+        @test checked.u[end] == control.u[end]
+    end
+end
