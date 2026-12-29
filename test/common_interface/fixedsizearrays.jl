@@ -47,6 +47,11 @@ end
     @test eltype(sol.u) === typeof(u0)
     @test sol.u[end] ≈ exp(p) .* u0 rtol = 1.0e-2
     @test sol(0.5) isa typeof(u0)
+    integ = init(prob, IDA())
+    step!(integ)
+    out = similar(u0)
+    @test integ(out, integ.t) === out
+    @test out == integ(integ.t)
 end
 
 @testset "NVector and unsafe_wrap_nvector" begin
@@ -90,4 +95,34 @@ Base.unsafe_convert(::Type{Ptr{Float64}}, x::WrappedVector) = pointer(x.data)
     @test sol.retcode == ReturnCode.Success
     @test eltype(sol.u) === WrappedVector
     @test sol.u[end] ≈ exp(p) .* u0 rtol = 1.0e-2
+    integ = init(sol.prob, alg)
+    step!(integ)
+    out = similar(u0)
+    @test integ(out, integ.t) === out
+    @test out == integ(integ.t)
+end
+
+struct CconvertVector <: DenseVector{Float64}
+    data::Vector{Float64}
+end
+Base.size(x::CconvertVector) = size(x.data)
+Base.getindex(x::CconvertVector, i::Int) = x.data[i]
+Base.setindex!(x::CconvertVector, v, i::Int) = (x.data[i] = v)
+Base.cconvert(::Type{Ptr{Float64}}, x::CconvertVector) = x.data
+
+@testset "Interpolation with cconvert-only output buffers" begin
+    rhs!(du, u, p, t) = (du .= -u; nothing)
+    residual!(r, du, u, p, t) = (r .= du .+ u; nothing)
+    ode = ODEProblem(rhs!, [1.0, 2.0], tspan)
+    dae = DAEProblem(residual!, [-1.0, -2.0], [1.0, 2.0], tspan; differential_vars = [true, true])
+    for (prob, alg) in ((ode, CVODE_BDF()), (ode, ARKODE()), (ode, ARKODE(Sundials.Explicit())), (dae, IDA()))
+        integ = init(prob, alg)
+        step!(integ)
+        t = (integ.tprev + integ.t) / 2
+        expected = zeros(2)
+        out = CconvertVector(zeros(2))
+        @test integ(expected, t) === expected
+        @test integ(out, t) === out
+        @test out == expected
+    end
 end

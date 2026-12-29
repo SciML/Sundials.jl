@@ -135,6 +135,12 @@ function DiffEqBase.savevalues!(
     saved, savedexactly = false, false
     !integrator.opts.save_on && return saved, savedexactly
     uType = typeof(integrator.sol.prob.u0)
+    if uType <: Number
+        # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
+        # the initial save allocates the representation, so dispatch on the
+        # element type of the solution storage.
+        uType = eltype(integrator.sol.u)
+    end
     # The call to first is an overload of Base.first implemented in DataStructures
     while !isempty(integrator.opts.saveat) &&
             first(integrator.opts.saveat) <= integrator.tdir * integrator.t

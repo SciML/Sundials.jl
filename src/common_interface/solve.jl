@@ -199,13 +199,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnlist)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnlist)
     end
 
     if prob.f.mass_matrix != LinearAlgebra.I
@@ -498,8 +492,15 @@ function SciMLBase.__init(
             end
         end
     else
-        ures = Vector{uType}()
-        dures = Vector{uType}()
+        if uType <: Number || save_idxs === nothing
+            ures = Vector{uType}()
+            dures = Vector{uType}()
+        else
+            # The saved values are projected by save_idxs, so the storage has
+            # to use the projected type even when the initial save is disabled.
+            ures = Vector{typeof(u0[save_idxs])}()
+            dures = Vector{typeof(u0[save_idxs])}()
+        end
     end
 
     # build_solution invokes the provider once, with its requested clock.
@@ -644,13 +645,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnlist)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnlist)
     end
 
     if reltol isa AbstractArray
@@ -1115,8 +1110,15 @@ function SciMLBase.__init(
             end
         end
     else
-        ures = Vector{uType}()
-        dures = Vector{uType}()
+        if uType <: Number || save_idxs === nothing
+            ures = Vector{uType}()
+            dures = Vector{uType}()
+        else
+            # The saved values are projected by save_idxs, so the storage has
+            # to use the projected type even when the initial save is disabled.
+            ures = Vector{typeof(u0[save_idxs])}()
+            dures = Vector{typeof(u0[save_idxs])}()
+        end
     end
 
     sol = SciMLBase.build_solution(
@@ -1270,13 +1272,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnida)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnida)
     end
 
     if reltol isa AbstractArray
@@ -1869,7 +1865,13 @@ function DiffEqBase.solve!(
         integrator::AbstractSundialsIntegrator; early_free = false,
         calculate_error = false
     )
-    uType = eltype(integrator.sol.u)
+    uType = typeof(integrator.sol.prob.u0)
+    if uType <: Number
+        # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
+        # the initial save allocates the representation, so dispatch on the
+        # element type of the solution storage.
+        uType = eltype(integrator.sol.u)
+    end
     iters = Ref(Clong(-1))
     handle_pending_modifications!(integrator)
     while !isempty(integrator.opts.tstops)
@@ -1980,6 +1982,7 @@ end
 
 function fill_stats!(integrator::AbstractSundialsIntegrator) end
 
+# SUNDIALS counts successful steps separately from failed error tests.
 function fill_stats!(integrator::CVODEIntegrator)
     stats = integrator.sol.stats
     mem = integrator.mem
@@ -1991,7 +1994,7 @@ function fill_stats!(integrator::CVODEIntegrator)
     CVodeGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     CVodeGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     CVodeGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     CVodeGetNumNonlinSolvConvFails(mem, tmp)
@@ -2036,7 +2039,7 @@ function fill_stats!(
     ARKStepGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     ARKStepGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     integrator.alg.stiffness !== Explicit() && ARKStepGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     integrator.alg.stiffness !== Explicit() && ARKStepGetNumNonlinSolvConvFails(mem, tmp)
@@ -2081,7 +2084,7 @@ function fill_stats!(
     ERKStepGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     ERKStepGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     # No nonlinear solver iterations or convergence failures for explicit methods
     stats.nnonliniter = 0
     stats.nnonlinconvfail = 0
@@ -2100,7 +2103,7 @@ function fill_stats!(integrator::IDAIntegrator)
     IDAGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     IDAGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     IDAGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     IDAGetNumNonlinSolvConvFails(mem, tmp)

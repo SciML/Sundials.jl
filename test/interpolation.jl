@@ -128,3 +128,34 @@ end
     errs = [abs(dvals[2, i] - cos(sol.t[i])) for i in eachindex(sol.t)]
     @test maximum(errs) < 0.2
 end
+
+@testset "Integrator interpolation output buffers" begin
+    rhs!(du, u, p, t) = (du .= -u; nothing)
+    residual!(r, du, u, p, t) = (r .= du .+ u; nothing)
+    tspan = (0.0, 1.0)
+    ode = ODEProblem(rhs!, [1.0, 2.0], tspan)
+    dae = DAEProblem(residual!, [-1.0, -2.0], [1.0, 2.0], tspan; differential_vars = [true, true])
+    for (prob, alg) in (
+            (ode, CVODE_BDF()), (ode, ARKODE(Sundials.Explicit())), (ode, ARKODE()),
+            (dae, IDA()),
+        )
+        integ = init(prob, alg; abstol = 1.0e-8, reltol = 1.0e-6)
+        step!(integ)
+        t = (integ.tprev + integ.t) / 2
+        out = similar(integ.u)
+        for (deriv, sign) in ((Val{0}, 1), (Val{1}, -1))
+            @test integ(out, t, deriv) === out
+            @test out ≈ sign .* exp(-t) .* prob.u0 rtol = 1.0e-2
+            @test integ(t, deriv) == out
+            @test integ(t, deriv; idxs = [2]) == out[[2]]
+            @test integ(out, t, deriv; idxs = [2]) == out[[2]]
+            @test isempty(integ(t, deriv; idxs = Int[]))
+            @test isempty(integ(out, t, deriv; idxs = Int[]))
+        end
+        @test_throws BoundsError integ(t; idxs = [3])
+        integ(out, t, Val{-1})
+        @test integ.flag < 0
+        @test integ(out, t) === out
+        @test integ.flag == 0
+    end
+end
