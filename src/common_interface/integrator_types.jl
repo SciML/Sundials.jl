@@ -1,11 +1,11 @@
 mutable struct DEOptions{
-        SType, TstopType, SType2, TstopType2, DType, SIX, CType, reltolType,
+        SType, TstopType, TstopType2, DType, SIX, CType, reltolType,
         abstolType,
         F5,
     }
     saveat::SType
     tstops::TstopType
-    saveat_cache::SType2
+    saveat_cache::Any
     tstops_cache::TstopType2
     d_discontinuities_cache::DType
     save_start::Bool

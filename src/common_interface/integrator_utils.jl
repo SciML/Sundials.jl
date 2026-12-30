@@ -414,6 +414,13 @@ function fresh_discrete_solution(integrator, tspan)
     return sol
 end
 
+function rebuild_restart_heaps!(opts::DEOptions, tstops, d_discontinuities, saveat, tdir, tspan, ::Type{T}) where {T}
+    opts.tstops, opts.saveat = tstop_saveat_disc_handling(
+        tstops, d_discontinuities, saveat, tdir, tspan, T
+    )
+    return nothing
+end
+
 function DiffEqBase.reinit!(
         integrator::AbstractSundialsIntegrator,
         u0 = integrator.sol.prob.u0;
@@ -446,16 +453,10 @@ function DiffEqBase.reinit!(
 
     tdir = tspan[1] == tspan[2] ? integrator.tdir : sign(tspan[2] - tspan[1])
 
-    tstops_internal,
-        saveat_internal = tstop_saveat_disc_handling(
-        tstops, d_discontinuities, saveat, tdir,
-        tspan,
-        eltype(clock_span)
+    rebuild_restart_heaps!(
+        integrator.opts, tstops, d_discontinuities, saveat, tdir, tspan, eltype(clock_span)
     )
-
     integrator.tdir = tdir
-    integrator.opts.tstops = tstops_internal
-    integrator.opts.saveat = saveat_internal
 
     if erase_sol
         if integrator.opts.save_start
