@@ -96,6 +96,37 @@ end
     end
 end
 
+@testset "Dense derivative saves" begin
+    decay!(du, u, p, t) = (du .= .-p .* u)
+    prob = ODEProblem(decay!, ones(2), (0.0, 1.0), [1.0, 2.0])
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit()))
+        for save_everystep in (true, false), save_idxs in (nothing, [2])
+            sol = solve(
+                prob, alg; dense = true, save_everystep, save_idxs,
+                abstol = 1.0e-8, reltol = 1.0e-8
+            )
+            @test successful_retcode(sol)
+            @test length(sol.t) == length(sol.interp.du)
+            @test save_everystep ? length(sol.t) > 2 : sol.t == [0.0, 1.0]
+            for (t, du) in zip(sol.t, sol.interp.du)
+                expected = @. -prob.p * exp(-prob.p * t)
+                @test du ≈ (save_idxs === nothing ? expected : expected[save_idxs]) rtol = 1.0e-4
+            end
+        end
+    end
+
+    sol = solve(
+        prob, CVODE_BDF(); dense = true, save_everystep = false,
+        save_start = false, save_end = false
+    )
+    @test successful_retcode(sol)
+    @test isempty(sol.interp.du)
+    @test_throws BoundsError solve(
+        prob, CVODE_BDF(); dense = true, save_everystep = false,
+        save_start = false, save_idxs = [3]
+    )
+end
+
 # IDA (DAE) solutions must satisfy the same type invariance.
 @testset "IDA solution type invariance" begin
     # trivial index-1 DAE: u1' = -u1, 0 = u2 - u1
@@ -113,6 +144,20 @@ end
     @test sol_dense.interp isa SciMLBase.BasicInterpolation
     for t in 0.05:0.1:0.95
         @test sol_dense(t)[1] ≈ exp(-t) rtol = 1.0e-4
+    end
+
+    for save_everystep in (true, false)
+        integrator = init(
+            daeprob, IDA(); dense = true, save_everystep,
+            abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        solve!(integrator)
+        sol = integrator.sol
+        @test successful_retcode(sol)
+        @test save_everystep ? length(sol.t) > 2 : sol.t == [0.0, 1.0]
+        @test length(sol.t) == length(sol.interp.du)
+        fill!(get_du(integrator), NaN)
+        @test all(((t, du),) -> isapprox(du[1], -exp(-t); rtol = 1.0e-5), zip(sol.t, sol.interp.du))
     end
 end
 
