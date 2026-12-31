@@ -135,6 +135,12 @@ function DiffEqBase.savevalues!(
     saved, savedexactly = false, false
     !integrator.opts.save_on && return saved, savedexactly
     uType = typeof(integrator.sol.prob.u0)
+    if uType <: Number
+        # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
+        # the initial save allocates the representation, so dispatch on the
+        # element type of the solution storage.
+        uType = eltype(integrator.sol.u)
+    end
     # The call to first is an overload of Base.first implemented in DataStructures
     while !isempty(integrator.opts.saveat) &&
             first(integrator.opts.saveat) <= integrator.tdir * integrator.t
@@ -170,16 +176,20 @@ function DiffEqBase.savevalues!(
         )
         push!(integrator.sol.t, integrator.t)
         if integrator.opts.dense
-            tmp = DiffEqBase.get_du(integrator)
-            save_value!(
-                integrator.sol.interp.du, tmp, uType,
-                integrator.opts.save_idxs
-            )
+            save_derivative!(integrator, uType)
         end
         record_discrete_state!(integrator)
     end
     savedexactly = !isempty(integrator.sol.t) && last(integrator.sol.t) == integrator.t
     return saved, savedexactly
+end
+
+@inline function save_derivative!(integrator::AbstractSundialsIntegrator, uType)
+    make_copy = !(integrator isa Union{CVODEIntegrator, ARKODEIntegrator})
+    return save_value!(
+        integrator.sol.interp.du, DiffEqBase.get_du(integrator), uType,
+        integrator.opts.save_idxs, make_copy
+    )
 end
 
 function save_value!(save_array, val, ::Type{<:Number}, save_idxs, make_copy::Bool = true)
@@ -404,6 +414,13 @@ function fresh_discrete_solution(integrator, tspan)
     return sol
 end
 
+function rebuild_restart_heaps!(opts::DEOptions, tstops, d_discontinuities, saveat, tdir, tspan, ::Type{T}) where {T}
+    opts.tstops, opts.saveat = tstop_saveat_disc_handling(
+        tstops, d_discontinuities, saveat, tdir, tspan, T
+    )
+    return nothing
+end
+
 function DiffEqBase.reinit!(
         integrator::AbstractSundialsIntegrator,
         u0 = integrator.sol.prob.u0;
@@ -434,17 +451,12 @@ function DiffEqBase.reinit!(
     integrator.t = t0
     integrator.tprev = t0
 
-    tdir = sign(tspan[2] - tspan[1])
+    tdir = tspan[1] == tspan[2] ? integrator.tdir : sign(tspan[2] - tspan[1])
 
-    tstops_internal,
-        saveat_internal = tstop_saveat_disc_handling(
-        tstops, d_discontinuities, saveat, tdir,
-        tspan,
-        eltype(clock_span)
+    rebuild_restart_heaps!(
+        integrator.opts, tstops, d_discontinuities, saveat, tdir, tspan, eltype(clock_span)
     )
-
-    integrator.opts.tstops = tstops_internal
-    integrator.opts.saveat = saveat_internal
+    integrator.tdir = tdir
 
     if erase_sol
         if integrator.opts.save_start

@@ -96,6 +96,37 @@ end
     end
 end
 
+@testset "Dense derivative saves" begin
+    decay!(du, u, p, t) = (du .= .-p .* u)
+    prob = ODEProblem(decay!, ones(2), (0.0, 1.0), [1.0, 2.0])
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit()))
+        for save_everystep in (true, false), save_idxs in (nothing, [2])
+            sol = solve(
+                prob, alg; dense = true, save_everystep, save_idxs,
+                abstol = 1.0e-8, reltol = 1.0e-8
+            )
+            @test successful_retcode(sol)
+            @test length(sol.t) == length(sol.interp.du)
+            @test save_everystep ? length(sol.t) > 2 : sol.t == [0.0, 1.0]
+            for (t, du) in zip(sol.t, sol.interp.du)
+                expected = @. -prob.p * exp(-prob.p * t)
+                @test du ≈ (save_idxs === nothing ? expected : expected[save_idxs]) rtol = 1.0e-4
+            end
+        end
+    end
+
+    sol = solve(
+        prob, CVODE_BDF(); dense = true, save_everystep = false,
+        save_start = false, save_end = false
+    )
+    @test successful_retcode(sol)
+    @test isempty(sol.interp.du)
+    @test_throws BoundsError solve(
+        prob, CVODE_BDF(); dense = true, save_everystep = false,
+        save_start = false, save_idxs = [3]
+    )
+end
+
 # IDA (DAE) solutions must satisfy the same type invariance.
 @testset "IDA solution type invariance" begin
     # trivial index-1 DAE: u1' = -u1, 0 = u2 - u1
@@ -114,6 +145,20 @@ end
     for t in 0.05:0.1:0.95
         @test sol_dense(t)[1] ≈ exp(-t) rtol = 1.0e-4
     end
+
+    for save_everystep in (true, false)
+        integrator = init(
+            daeprob, IDA(); dense = true, save_everystep,
+            abstol = 1.0e-8, reltol = 1.0e-8
+        )
+        solve!(integrator)
+        sol = integrator.sol
+        @test successful_retcode(sol)
+        @test save_everystep ? length(sol.t) > 2 : sol.t == [0.0, 1.0]
+        @test length(sol.t) == length(sol.interp.du)
+        fill!(get_du(integrator), NaN)
+        @test all(((t, du),) -> isapprox(du[1], -exp(-t); rtol = 1.0e-5), zip(sol.t, sol.interp.du))
+    end
 end
 
 # https://github.com/SciML/Sundials.jl/issues/452
@@ -127,4 +172,35 @@ end
     dvals = Array(sol(sol.t, Val{1}))
     errs = [abs(dvals[2, i] - cos(sol.t[i])) for i in eachindex(sol.t)]
     @test maximum(errs) < 0.2
+end
+
+@testset "Integrator interpolation output buffers" begin
+    rhs!(du, u, p, t) = (du .= -u; nothing)
+    residual!(r, du, u, p, t) = (r .= du .+ u; nothing)
+    tspan = (0.0, 1.0)
+    ode = ODEProblem(rhs!, [1.0, 2.0], tspan)
+    dae = DAEProblem(residual!, [-1.0, -2.0], [1.0, 2.0], tspan; differential_vars = [true, true])
+    for (prob, alg) in (
+            (ode, CVODE_BDF()), (ode, ARKODE(Sundials.Explicit())), (ode, ARKODE()),
+            (dae, IDA()),
+        )
+        integ = init(prob, alg; abstol = 1.0e-8, reltol = 1.0e-6)
+        step!(integ)
+        t = (integ.tprev + integ.t) / 2
+        out = similar(integ.u)
+        for (deriv, sign) in ((Val{0}, 1), (Val{1}, -1))
+            @test integ(out, t, deriv) === out
+            @test out ≈ sign .* exp(-t) .* prob.u0 rtol = 1.0e-2
+            @test integ(t, deriv) == out
+            @test integ(t, deriv; idxs = [2]) == out[[2]]
+            @test integ(out, t, deriv; idxs = [2]) == out[[2]]
+            @test isempty(integ(t, deriv; idxs = Int[]))
+            @test isempty(integ(out, t, deriv; idxs = Int[]))
+        end
+        @test_throws BoundsError integ(t; idxs = [3])
+        integ(out, t, Val{-1})
+        @test integ.flag < 0
+        @test integ(out, t) === out
+        @test integ.flag == 0
+    end
 end

@@ -1,4 +1,5 @@
 using Sundials, Test
+import SciMLBase
 import ODEProblemLibrary: prob_ode_linear, prob_ode_2Dlinear
 
 prob = prob_ode_linear
@@ -147,3 +148,141 @@ sol = solve(prob, CVODE_BDF())
 
 sol = solve(prob2, CVODE_BDF(); maxiters = 1)
 @test length(sol.t) == 2
+
+@testset "CVODE restart direction" begin
+    function unit_rate!(du, u, p, t)
+        du[1] = 1.0
+        return nothing
+    end
+
+    prob = ODEProblem(unit_rate!, [0.0], (0.0, 1.0))
+    for alg in (CVODE_BDF(), CVODE_Adams())
+        @testset "$(typeof(alg))" begin
+            integrator = init(prob, alg; dense = false, abstol = 1.0e-8, reltol = 1.0e-8)
+            solve!(integrator)
+            for (t0, tf) in ((1.0, 0.0), (0.0, 1.0))
+                reinit!(integrator, [t0]; t0, tf, tstops = [0.5])
+                sol = solve!(integrator)
+                @test SciMLBase.successful_retcode(sol)
+                @test 0.5 in sol.t
+                @test sol.t[end] == tf
+                @test isapprox(sol.u[end][1], tf; atol = 1.0e-8)
+            end
+        end
+    end
+end
+
+@testset "CVODE AutoSpecialize with Float32 time" begin
+    rhs!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    @testset "$alg, $T" for alg in (CVODE_BDF(), CVODE_Adams()), T in (Float32, Float64)
+        for S in (Sundials.SciMLBase.FullSpecialize, Sundials.SciMLBase.AutoSpecialize)
+            f = ODEFunction{true, S}(rhs!)
+            prob = ODEProblem(f, [1.0], (zero(T), T(0.5)), [2.0])
+            sol = solve(prob, alg; reltol = 1.0e-8, abstol = 1.0e-10)
+            @test successful_retcode(sol)
+            @test sol.u[end][1] ≈ exp(-0.5) rtol = 1.0e-6
+        end
+    end
+end
+
+@testset "CVODE zero-width restart continuation" begin
+    unit_rate!(du, u, p, t) = (du[1] = 1.0; nothing)
+    for alg in (CVODE_BDF(), CVODE_Adams()), start in (0.0, 2.0)
+        prob = ODEProblem(unit_rate!, [start], (start, 1.0))
+        integrator = init(prob, alg; dense = false, abstol = 1.0e-8, reltol = 1.0e-8)
+        solve!(integrator)
+        reinit!(integrator, [1.0]; t0 = 1.0, tf = 1.0)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == 1.0
+        @test sol.u[end][1] ≈ 1.0 atol = 1.0e-8
+        target = 2.0 - start
+        add_tstop!(integrator, target)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == target
+        @test sol.u[end][1] ≈ target atol = 1.0e-8
+
+        reinit!(integrator, [1.0]; t0 = 1.0, tf = target)
+        sol = solve!(integrator)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t[end] == target
+        @test sol.u[end][1] ≈ target atol = 1.0e-8
+    end
+end
+
+# https://github.com/SciML/Sundials.jl/issues/622
+@testset "scalar save_idxs without the initial save" begin
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit())),
+            idx in (1, 2, [1], [2])
+
+        prob = ODEProblem((du, u, p, t) -> fill!(du, 2.0), [1.0, 3.0], (0.0, 1.0))
+        sol = solve(prob, alg; save_idxs = idx, save_start = false, save_everystep = false)
+        @test sol.t == [1.0]
+        @test only(sol.u) ≈ [3.0, 5.0][idx]
+    end
+end
+
+@testset "save_idxs at the endpoint, dense and saveat" begin
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit())),
+            idx in (2, [2])
+
+        prob = ODEProblem(
+            (du, u, p, t) -> (du[1] = 2.0; du[2] = -1.0), [1.0, 3.0], (0.0, 1.0)
+        )
+        sol = solve(
+            prob, alg; save_idxs = idx, save_start = false, save_everystep = false,
+            dense = true
+        )
+        @test sol.t == [1.0]
+        @test only(sol.u) ≈ [3.0, 2.0][idx]
+        @test only(sol.interp.du) ≈ [2.0, -1.0][idx]
+
+        sol = solve(
+            prob, alg; save_idxs = idx, save_start = false, saveat = [0.5], save_end = true
+        )
+        @test sol.t == [0.5, 1.0]
+        @test sol.u ≈ [[2.0, 2.5][idx], [3.0, 2.0][idx]]
+
+        sol = solve(prob, alg; save_idxs = idx, save_everystep = false)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u[1] ≈ [1.0, 3.0][idx]
+        @test sol.u[end] ≈ [3.0, 2.0][idx]
+    end
+end
+
+@testset "scalar ODE state with a collection save_idxs" begin
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(), ARKODE(Sundials.Explicit()))
+        prob = ODEProblem((u, p, t) -> 2.0, 1.0, (0.0, 1.0))
+
+        # Without the initial save the storage holds the projected scalar values.
+        sol = solve(prob, alg; save_idxs = [1], save_start = false, saveat = [0.5, 1.0])
+        @test sol.t == [0.5, 1.0]
+        @test sol.u ≈ [2.0, 3.0]
+        @test SciMLBase.successful_retcode(sol)
+
+        # With the initial save the storage holds the one-element collections;
+        # the initial, scheduled and endpoint saves must all write into it.
+        sol = solve(
+            prob, alg; save_idxs = [1], save_start = true, save_everystep = false,
+            dense = true
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u ≈ [[1.0], [3.0]]
+        @test sol.interp.du ≈ [[2.0], [2.0]]
+
+        sol = solve(
+            prob, alg; save_idxs = [1], save_start = true, saveat = [0.5], save_end = true
+        )
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test sol.u ≈ [[1.0], [2.0], [3.0]]
+
+        # An integer selector keeps the scalar representation.
+        sol = solve(prob, alg; save_idxs = 1, save_start = true, save_everystep = false)
+        @test SciMLBase.successful_retcode(sol)
+        @test sol.t == [0.0, 1.0]
+        @test sol.u ≈ [1.0, 3.0]
+    end
+end

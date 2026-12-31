@@ -95,6 +95,24 @@ end
 
 @test solve(prob, IDA(); save_idxs = 1).u isa Vector{Float64}
 
+# The endpoint save applies save_idxs and records the matching derivative.
+function endpoint_rate_dae!(res, du, u, p, t)
+    res[1] = du[1] - 2.0
+    res[2] = du[2] + 1.0
+    return
+end
+endpoint_dae = DAEProblem(
+    endpoint_rate_dae!, [2.0, -1.0], [1.0, 3.0], (0.0, 1.0);
+    differential_vars = [true, true]
+)
+sol = solve(
+    endpoint_dae, IDA(); save_idxs = 2, save_everystep = false, dense = true
+)
+@test SciMLBase.successful_retcode(sol)
+@test sol.t == [0.0, 1.0]
+@test sol.u ≈ [3.0, 2.0]
+@test sol.interp.du ≈ [-1.0, -1.0]
+
 prob = deepcopy(prob_dae_resrob)
 prob2 = DAEProblem(prob.f, prob.du0, prob.u0, (1.0, 0.0))
 sol = solve(prob2, IDA())
