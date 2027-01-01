@@ -1,11 +1,25 @@
 # Pass changes of `u` or of the right-hand side that were made between steps and flagged with
 # `derivative_discontinuity!` (or `u_modified!`) to the solver before it takes the next step
 function handle_pending_modifications!(integrator::AbstractSundialsIntegrator)
+    if failed_brown_initialization(integrator)
+        integrator.u_modified && !isempty(integrator.mem) || return false
+        tout = isempty(integrator.opts.tstops) ? integrator.t : next_stop_time(integrator)
+        initialize_brown_restart!(integrator, tout == integrator.t ? nothing : tout) || return false
+        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Default)
+        if isempty(integrator.sol.t) && integrator.opts.save_start
+            uType = typeof(integrator.sol.prob.u0)
+            save_value!(integrator.sol.u, integrator.u, uType, integrator.opts.save_idxs)
+            push!(integrator.sol.t, integrator.t)
+            integrator.opts.dense && save_derivative!(integrator, uType)
+            record_discrete_start!(integrator)
+        end
+        return true
+    end
     if integrator.u_modified
         handle_callback_modifiers!(integrator)
         integrator.u_modified = false
     end
-    return nothing
+    return true
 end
 
 function handle_callbacks!(integrator)
@@ -134,6 +148,7 @@ function DiffEqBase.savevalues!(
     )::Tuple{Bool, Bool}
     saved, savedexactly = false, false
     !integrator.opts.save_on && return saved, savedexactly
+    failed_brown_initialization(integrator) && return saved, savedexactly
     uType = typeof(integrator.sol.prob.u0)
     if uType <: Number
         # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
@@ -435,6 +450,9 @@ function DiffEqBase.reinit!(
         reinit_retcode = true,
         reinit_cache = true
     )
+    if reinit_callbacks && integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
+        finalize_callbacks!(integrator)
+    end
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
     clock_span = restart_clock_span(integrator, tspan)

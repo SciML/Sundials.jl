@@ -1,5 +1,5 @@
 using Sundials, Test
-using SciMLBase: NoInit, derivative_discontinuity!, get_du
+using SciMLBase: NoInit, check_error!, derivative_discontinuity!, get_du
 using DAEProblemLibrary: prob_dae_resrob
 using DiffEqCallbacks
 using DiffEqBase
@@ -397,5 +397,116 @@ end
         @test sol.retcode == ReturnCode.Success
         @test last(sol.t) == tf
         @test last(sol.u) ≈ [exp(-t0 - 1.1 * (tf - t0)), 1.1] atol = 2.0e-6
+    end
+end
+
+@testset "Caller repair of failed Brown initialization" begin
+    function residual!(r, du, u, active, t)
+        r[1] = du[1] + u[1]
+        r[2] = active[] ? u[2] - 1 : 1
+        return nothing
+    end
+
+    @testset "$mode, step=$by_step, reverse=$reverse" for by_step in (false, true),
+            (mode, reverse) in ((:fresh, false), (:unstepped, false), (:stepped, false), (:stepped, true))
+        active = Ref(mode !== :fresh)
+        t0 = mode === :fresh ? 0.0 : 1.0
+        tf = t0 + (reverse ? -0.35 : 0.35)
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, active[] ? 1.0 : 2.0],
+            mode === :fresh ? (t0, tf) : (0.0, 1.0), active;
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), dense = false,
+            abstol = 1.0e-10, reltol = 1.0e-8, advance_to_tstop = by_step
+        )
+        if mode !== :fresh
+            mode === :stepped && step!(integ, 0.2, true)
+            active[] = false
+            reinit!(
+                integ, [1.0, 2.0]; t0, tf, reinit_callbacks = false,
+                tstops = ((t0 + tf) / 2,)
+            )
+        end
+        @test check_error!(integ) == ReturnCode.InitialFailure
+        @test isempty(integ.sol.t) && isempty(integ.sol.u)
+        step!(integ)
+        @test integ.t == t0
+        @test integ.sol.retcode == ReturnCode.InitialFailure
+
+        active[] = true
+        derivative_discontinuity!(integ, true)
+        if by_step
+            step!(integ, tf - t0, true)
+        else
+            solve!(integ)
+        end
+        @test successful_retcode(integ.sol)
+        @test integ.t == tf
+        @test integ.u ≈ [exp(t0 - tf), 1.0] atol = 2.0e-6
+        @test first(integ.sol.t) == t0
+        @test first(integ.sol.u) ≈ [1.0, 1.0] atol = 1.0e-8
+    end
+end
+
+@testset "Finalization after failed Brown restart" begin
+    function residual!(r, du, u, active, t)
+        r[1] = du[1] + u[1]
+        r[2] = active[] ? u[2] - 1 : 1
+        return nothing
+    end
+
+    @testset "$start, reinit_callbacks=$enabled, early_free=$early_free" for (start, enabled, early_free) in (
+            (:solved, true, false), (:solved, false, false),
+            (:unstepped, true, false), (:unstepped, false, true),
+            (:solved, true, true), (:fresh_failure, true, false),
+        )
+        initialized, finalized = Ref(0), Ref(0)
+        function initialize_callback(c, u, t, integ)
+            initialized[] += 1
+            return derivative_discontinuity!(integ, false)
+        end
+        function finalize_callback(c, u, t, integ)
+            finalized[] += 1
+            if integ.sol.retcode == ReturnCode.InitialFailure
+                savevalues!(integ, true)
+            end
+            return nothing
+        end
+        callback = DiscreteCallback(
+            (u, t, integ) -> false, identity;
+            initialize = initialize_callback, finalize = finalize_callback
+        )
+        active = Ref(start !== :fresh_failure)
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, 1.0], (0.0, 1.0), active;
+            differential_vars = [true, false]
+        )
+        if start === :fresh_failure
+            sol = solve(prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false)
+            @test sol.retcode == ReturnCode.InitialFailure
+            @test initialized[] == finalized[] == 1
+            @test isempty(sol.t) && isempty(sol.u)
+            continue
+        end
+
+        integ = init(prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false)
+        if start === :solved
+            @test successful_retcode(solve!(integ))
+        end
+        active[] = false
+        reinit!(integ, [1.0, 2.0]; t0 = 0.4, tf = 0.75, reinit_callbacks = enabled)
+        derivative_discontinuity!(integ, true)
+        sol = solve!(integ; early_free)
+        @test sol.retcode == ReturnCode.InitialFailure
+        @test integ.t == 0.4
+        @test isempty(sol.t) && isempty(sol.u)
+        @test !integ.derivative_discontinuity
+        @test isempty(integ.mem) == early_free
+        @test initialized[] == finalized[] == (enabled ? 2 : 1)
+        @test solve!(integ).retcode == ReturnCode.InitialFailure
+        @test initialized[] == finalized[] == (enabled ? 2 : 1)
+        @test isempty(integ.sol.u)
     end
 end

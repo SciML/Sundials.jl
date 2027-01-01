@@ -297,6 +297,7 @@ mutable struct IDAIntegrator{
     du_nvec::NVector
     diff_vars_nvec::Union{NVector, Nothing}  # Preallocated NVector for differential_vars
     initializealg::IA
+    callbacks_pending_finalization::Bool
     ctx_handle::ContextHandle
 end
 
@@ -338,6 +339,7 @@ end
 ###  Error check (retcode)
 
 function DiffEqBase.check_error(integrator::AbstractSundialsIntegrator)
+    failed_brown_initialization(integrator) && return ReturnCode.InitialFailure
     return interpret_sundials_retcode(integrator.flag)
 end
 
@@ -353,15 +355,14 @@ SciMLBase.postamble!(integrator::AbstractSundialsIntegrator) = nothing
 
 ### Iterator interface
 
-# CVODE stores signed priorities, like solve!, and can reach a stop one ulp away.
+# IDA and CVODE store signed stop priorities. CVODE can reach a stop one ulp away.
 next_stop_time(i::AbstractSundialsIntegrator) = first(i.opts.tstops)
-next_stop_time(i::CVODEIntegrator) = i.tdir * first(i.opts.tstops)
+next_stop_time(i::Union{CVODEIntegrator, IDAIntegrator}) = i.tdir * first(i.opts.tstops)
 before_next_stop(i::AbstractSundialsIntegrator) = i.tdir * (i.t - next_stop_time(i)) < -1.0e6eps()
 before_next_stop(i::CVODEIntegrator) = i.tdir * i.t < first(i.opts.tstops)
 
 @inline function DiffEqBase.step!(integrator::AbstractSundialsIntegrator)
-    failed_brown_initialization(integrator) && return nothing
-    handle_pending_modifications!(integrator)
+    handle_pending_modifications!(integrator) || return nothing
     if integrator.opts.advance_to_tstop
         # The call to first is an overload of Base.first implemented in DataStructures
         while !isempty(integrator.opts.tstops) && before_next_stop(integrator)
