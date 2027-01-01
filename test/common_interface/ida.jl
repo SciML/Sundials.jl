@@ -431,6 +431,10 @@ end
         end
         @test check_error!(integ) == ReturnCode.InitialFailure
         @test isempty(integ.sol.t) && isempty(integ.sol.u)
+        integ(t0)
+        @test check_error!(integ) == ReturnCode.InitialFailure
+        integ(similar(integ.u), t0)
+        @test check_error!(integ) == ReturnCode.InitialFailure
         step!(integ)
         @test integ.t == t0
         @test integ.sol.retcode == ReturnCode.InitialFailure
@@ -508,5 +512,75 @@ end
         @test solve!(integ).retcode == ReturnCode.InitialFailure
         @test initialized[] == finalized[] == (enabled ? 2 : 1)
         @test isempty(integ.sol.u)
+    end
+end
+
+@testset "Successful Brown restart finalizes at its endpoint" begin
+    function residual!(r, du, u, p, t)
+        r[1] = du[1] + u[1]
+        r[2] = u[2] - 1
+        return nothing
+    end
+    @testset "reinit_callbacks = $enabled" for enabled in (false, true)
+        mktempdir() do dir
+            path = joinpath(dir, "endpoints")
+            stream = Ref{IOStream}()
+            initialized, finalized = Float64[], Float64[]
+            function initialize_callback(c, u, t, integ)
+                push!(initialized, t)
+                if !isassigned(stream) || !isopen(stream[])
+                    stream[] = open(path, "a")
+                end
+                return derivative_discontinuity!(integ, length(initialized) == 2)
+            end
+            function finalize_callback(c, u, t, integ)
+                push!(finalized, t)
+                println(stream[], t)
+                flush(stream[])
+                close(stream[])
+                return nothing
+            end
+            callback = DiscreteCallback(
+                (u, t, integ) -> false, identity;
+                initialize = initialize_callback, finalize = finalize_callback
+            )
+            t0, tf = 0.4, 0.75
+            x0 = enabled ? 1.0 : exp(t0)
+            prob = DAEProblem(
+                residual!, [-x0, 0.0], [x0, 1.0], (0.0, t0);
+                differential_vars = [true, false]
+            )
+            integ = init(
+                prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false,
+                abstol = 1.0e-10, reltol = 1.0e-8
+            )
+            try
+                @test initialized == [0.0]
+                @test isempty(finalized)
+                before = enabled ? Float64[] : [t0]
+                if !enabled
+                    solve!(integ)
+                    stream[] = open(path, "a")
+                end
+                @test finalized == before
+                @test readlines(path) == string.(before)
+                @test isopen(stream[])
+
+                reinit!(integ, [1.0, 1.0]; t0, tf, reinit_callbacks = enabled)
+                @test initialized == (enabled ? [0.0, t0] : [0.0])
+                @test finalized == before
+                @test readlines(path) == string.(before)
+                @test isopen(stream[])
+
+                sol = solve!(integ)
+                @test sol.retcode == ReturnCode.Success
+                @test integ.t == tf
+                @test integ.u ≈ [exp(t0 - tf), 1.0] atol = 2.0e-6
+                @test finalized == [before; tf]
+                @test (readlines(path), isopen(stream[])) == (string.([before; tf]), false)
+            finally
+                isassigned(stream) && isopen(stream[]) && close(stream[])
+            end
+        end
     end
 end

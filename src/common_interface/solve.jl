@@ -1914,7 +1914,7 @@ function DiffEqBase.solve!(
         handle_tstop!(integrator)
     end
 
-    finalize_callbacks!(integrator)
+    finalize_callbacks!(integrator, can_advance)
     tend = integrator.t
     if can_advance && integrator.opts.save_end &&
             (isempty(integrator.sol.t) || integrator.sol.t[end] != tend)
@@ -2133,9 +2133,9 @@ function initialize_callback_state!(integrator)
     return initialize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
 end
 
-function finalize_callbacks!(integrator)
+function finalize_callbacks!(integrator, can_advance)
     if integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
-        integrator.callbacks_pending_finalization || return nothing
+        can_advance || integrator.callbacks_pending_finalization || return nothing
         integrator.callbacks_pending_finalization = false
     end
     was_finalizing = integrator.opts.finalizing

@@ -310,9 +310,7 @@ function (integrator::IDAIntegrator)(
         return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
     end
     out = similar(integrator.u)
-    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
-        @checkflag IDAGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
-    end
+    interpolate_ida!(out, integrator, t, T)
     return idxs === nothing ? out : out[idxs]
 end
 
@@ -322,10 +320,17 @@ function (integrator::IDAIntegrator)(
         deriv::Type{Val{T}} = Val{0};
         idxs = nothing
     ) where {T}
-    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
-        @checkflag IDAGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
-    end
+    interpolate_ida!(out, integrator, t, T)
     return idxs === nothing ? out : @view out[idxs]
+end
+
+function interpolate_ida!(out, integrator::IDAIntegrator, t, order)
+    flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag IDAGetDky(integrator.mem, t, Cint(order), nv) false integrator.opts.verbose
+    end
+    # A live read cannot clear a failed Brown initialization.
+    failed_brown_initialization(integrator) || (integrator.flag = flag)
+    return nothing
 end
 function (integrator::IDAIntegrator)(
         out::SubArray,

@@ -450,9 +450,6 @@ function DiffEqBase.reinit!(
         reinit_retcode = true,
         reinit_cache = true
     )
-    if reinit_callbacks && integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
-        finalize_callbacks!(integrator)
-    end
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
     clock_span = restart_clock_span(integrator, tspan)
@@ -487,13 +484,19 @@ function DiffEqBase.reinit!(
     if integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
         tout = tspan[1] == tspan[2] ? nothing : tspan[2]
         if !initialize_brown_restart!(integrator, tout)
-            recovered_by_callback = reinit_callbacks && initialize_callback_state!(integrator) &&
-                initialize_brown_restart!(integrator, tout)
+            retcode = integrator.sol.retcode
+            integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
+            if reinit_callbacks
+                finalize_callbacks!(integrator, false)
+                recovered_by_callback = initialize_callback_state!(integrator) &&
+                    initialize_brown_restart!(integrator, tout)
+            end
             if !recovered_by_callback
                 integrator.u_modified = false
                 integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
                 return nothing
             end
+            integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, retcode)
         end
     else
         handle_callback_modifiers!(integrator)
