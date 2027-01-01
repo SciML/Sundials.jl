@@ -71,6 +71,8 @@ end
     u = [[x^5] for x in t]
     du = [[5x^4] for x in t]
     id = Sundials.ode_interpolation(CVODE_Adams(), t, u, du, true, true)
+    push!(id.t.steps, (5, 0))
+    push!(id.t.coefficients, [90.0], [120.0])
     out = zeros(1)
     JET.@test_opt target_modules = (Sundials,) Sundials.add_correction!(
         out, id, 0.25, nothing, Val(0), true

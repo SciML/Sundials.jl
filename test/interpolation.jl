@@ -99,7 +99,9 @@ end
 @testset "High-order post-solve dense output" begin
     growth!(du, u, p, t) = (du .= 1.01 .* u)
     u0 = [1.0 0.5; 0.25 0.75]
-    for alg in (CVODE_Adams(), ARKODE(Sundials.Explicit(); order = 6))
+    # ERK6 defaults to cubic dense output. Request the native quintic
+    # explicitly for the high-accuracy comparison.
+    for alg in (CVODE_Adams(), ARKODE(Sundials.Explicit(); order = 6, dense_order = 5))
         for tspan in ((0.0, 10.0), (10.0, 0.0))
             prob = ODEProblem(growth!, u0, tspan)
             sol = solve(prob, alg; reltol = 1.0e-10, abstol = 1.0e-13)
@@ -136,12 +138,68 @@ end
     end
 end
 
+@testset "Native dense output after the solver advances" begin
+    function oscillator!(du, u, p, t)
+        du[1] = u[2]
+        du[2] = -u[1]
+        return nothing
+    end
+    prob = ODEProblem(oscillator!, [1.0, 0.0], (10.0, 0.0))
+    erk6 = ARKODE(Sundials.Explicit(); order = 6)
+    @test erk6.dense_order == 3
+    for alg in (
+            CVODE_Adams(), erk6, ARKODE(Sundials.Explicit(); order = 6, dense_order = 4),
+            ARKODE(Sundials.Explicit(); order = 6, dense_order = 5),
+        )
+        opts = (; reltol = 1.0e-10, abstol = 1.0e-13)
+        integ = init(prob, alg; opts...)
+        samples = Tuple{Float64, Float64, Vector{Float64}, Vector{Float64}}[]
+        ncoeffs = 0
+        while integ.t > 0
+            step!(integ)
+            h = integ.t - integ.tprev
+            if alg isa CVODE_Adams
+                order = Ref{Cint}()
+                @test Sundials.CVodeGetLastOrder(integ.mem, order) == 0
+                ncoeffs += max(0, order[] - 3)
+            else
+                ncoeffs += alg.dense_order - 3
+            end
+            t = integ.tprev + 0.375 * h
+            push!(samples, (t, h, integ(t), integ(t, Val{1})))
+        end
+        # Compare with GetDky on the live step after a separate solve has
+        # released all solver memory. Scale slope errors to state units.
+        sol = solve(prob, alg; opts...)
+        @test successful_retcode(sol)
+        @test sol.t == integ.sol.t
+        @test all(samples) do (t, h, u, du)
+            maximum(abs, sol(t) - u) < 1.0e-12 &&
+                abs(h) * maximum(abs, sol(t, Val{1}) - du) < 1.0e-12
+        end
+        saved = solve(prob, alg; opts..., saveat = 0.5)
+        @test typeof(sol) == typeof(saved)
+        @test length(sol.interp.t.coefficients) == ncoeffs
+        @test isempty(saved.interp.t.coefficients)
+        subset = solve(prob, alg; opts..., save_idxs = [2])
+        @test all(c -> length(c) == 1, subset.interp.t.coefficients)
+        @test subset(5.123)[1] ≈ sol(5.123; idxs = 2)
+        reinit!(integ)
+        @test isempty(integ.sol.interp.t.coefficients)
+        @test isempty(integ.sol.interp.t.steps)
+    end
+end
+
 @testset "Quintic Hermite interpolation on unequal steps" begin
     # A quintic, including its first three derivatives, is reproduced exactly.
     for t in ([0.0, 0.75, 2.0], [2.0, 0.75, 0.0])
         u = t .^ 5
         du = 5 .* t .^ 4
         interp = Sundials.ode_interpolation(CVODE_Adams(), t, u, du, true, true)
+        for x in t[2:end]
+            push!(interp.t.steps, (5, length(interp.t.coefficients)))
+            push!(interp.t.coefficients, 120 * x, 120.0)
+        end
         for x in (0.25, 1.5)
             @test interp(x, nothing, Val{0}, nothing) ≈ x^5
             @test interp(x, nothing, Val{1}, nothing) ≈ 5x^4

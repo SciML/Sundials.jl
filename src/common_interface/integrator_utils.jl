@@ -177,6 +177,7 @@ function DiffEqBase.savevalues!(
         push!(integrator.sol.t, integrator.t)
         if integrator.opts.dense
             save_derivative!(integrator, uType)
+            save_native_step!(integrator.sol.interp, integrator, uType)
         end
         record_discrete_state!(integrator)
     end
@@ -462,6 +463,7 @@ function DiffEqBase.reinit!(
         resize!(integrator.sol.u, 0)
         resize!(integrator.sol.t, 0)
         empty!(integrator.sol.interp.du)
+        reset_native_steps!(integrator.sol.interp)
     end
 
     integrator.u_modified = false

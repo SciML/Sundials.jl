@@ -1,114 +1,167 @@
-# Use the stored values and slopes at one additional point to raise the degree of the
-# Hermite interpolant from three to five. Native dense output is available only on the
-# current step. This needs no extra stored states or right-hand side evaluations.
-struct HermiteGrid{T, I} <: AbstractVector{T}
-    # Retain the ordinary interpolant for interval search, indexing, non-dense solves
-    # and sensitivity mode. Both interpolants share the same t, u and du storage.
+# Keep the ordinary BasicInterpolation for non-dense solutions, exact saves,
+# sensitivity mode and the cubic part of the native polynomial. The two
+# interpolants share t, u and du, and keep the same type across save options.
+struct NativeGrid{T, I, U} <: AbstractVector{T}
     base::I
-    extend::Bool
+    active::Bool
+    steps::Vector{Tuple{Int, Int}} # order and coefficient offset for each saved interval
+    coefficients::Vector{U}
 end
-Base.size(grid::HermiteGrid) = size(grid.base.t)
-Base.getindex(grid::HermiteGrid, i::Int) = grid.base.t[i]
-Base.IndexStyle(::Type{<:HermiteGrid}) = IndexLinear()
+Base.size(grid::NativeGrid) = size(grid.base.t)
+Base.getindex(grid::NativeGrid, i::Int) = grid.base.t[i]
+Base.IndexStyle(::Type{<:NativeGrid}) = IndexLinear()
 
-const SundialsInterpolation = SciMLBase.BasicInterpolation{T, U, D} where {T <: HermiteGrid, U, D}
+const SundialsInterpolation = SciMLBase.BasicInterpolation{T, U, D} where {T <: NativeGrid, U, D}
 
-# Never span an event or reconstruct from a user-specified output grid. Make the
-# decision at run time, so changing save options preserves the solution type.
 function ode_interpolation(alg, t, u, du, dense, regular)
     base = SciMLBase.BasicInterpolation(t, u, du, dense)
     high_order = if alg isa CVODE_Adams
         alg.max_order > 4
     elseif alg isa ARKODE && alg.stiffness == Explicit() && alg.etable === nothing
-        alg.order > 4
+        alg.order > 4 && alg.dense_order > 3
     else
         return base
     end
-    grid = HermiteGrid{eltype(t), typeof(base)}(base, regular && high_order)
+    grid = NativeGrid{eltype(t), typeof(base), eltype(du)}(
+        base, dense && regular && high_order, Tuple{Int, Int}[], similar(du, 0)
+    )
     return SciMLBase.BasicInterpolation(grid, u, du, dense)
 end
 
 function SciMLBase.interp_summary(id::SundialsInterpolation)
-    return id.dense && id.t.extend ? "5th order Hermite" : SciMLBase.interp_summary(id.t.base)
+    return id.t.active ? "Native SUNDIALS dense output" : SciMLBase.interp_summary(id.t.base)
 end
 
-# Add w(θ) q(θ) to the cubic with w(θ) = θ²(θ-1)². This leaves both end
-# values and slopes unchanged. The linear q makes the polynomial match the
-# value and slope at the third point x as well. Compute its weights once for
-# all components, including the chain rule for time derivatives.
-@inline function quintic_weights(θ, h, x, ::Val{D}) where {D}
-    r = θ * (θ - 1)
-    w = r^2
-    dw = 2 * r * (2 * θ - 1)
-    ddw = 12 * r + 2
-    # The Dth derivative of w*q is A*q(θ) + B*q'(θ).
-    A, B = if D == 0
-        w, zero(w)
-    elseif D == 1
-        dw, w
-    elseif D == 2
-        ddw, 2 * dw
-    else
-        12 * (2 * θ - 1), 3 * ddw
+reset_native_steps!(id) = nothing
+function reset_native_steps!(id::SundialsInterpolation)
+    empty!(id.t.steps)
+    empty!(id.t.coefficients)
+    return nothing
+end
+
+function native_order(integrator::CVODEIntegrator)
+    q = Ref{Cint}()
+    flag = CVodeGetLastOrder(integrator.mem, q)
+    flag == 0 || error(lazy"CVodeGetLastOrder failed with code $flag")
+    return Int(q[])
+end
+native_order(integrator::ARKODEIntegrator) = min(5, integrator.alg.dense_order, integrator.alg.order - 1)
+
+native_derivative!(i::CVODEIntegrator, k, nv) = CVodeGetDky(i.mem, i.t, Cint(k), nv)
+native_derivative!(i::ARKODEIntegrator, k, nv) = ERKStepGetDky(i.mem, i.t, Cint(k), nv)
+
+# GetDky is valid only on the latest successful internal step. Reuse the
+# integrator scratch vector, projecting each derivative before retaining it.
+save_native_step!(id, integrator, uType) = nothing
+function save_native_step!(id::SundialsInterpolation, integrator, uType)
+    grid = id.t
+    grid.active && integrator.flag >= 0 || return nothing
+    i = length(grid)
+    i >= 2 || return nothing
+    while length(grid.steps) < i - 2
+        push!(grid.steps, (0, 0))
     end
-    # a and b multiply the value and slope residuals of the cubic at x.
-    scale = inv((x * (x - 1))^2 * h^D)
-    b = ((θ - x) * A + B) * scale
-    a = A * scale - 2 * (2 * x - 1) * b / (x * (x - 1))
-    c = x * (a * x * (2 * x - 3) + 6 * b * (x - 1))
-    d = -h * (x - 1) * (a * x * (x - 1) + b * (3 * x - 1))
-    e = -h * x * (a * x * (x - 1) + b * (3 * x - 2))
-    return a, b * h, c, d, e
+    if grid[i - 1] != integrator.tprev || grid[i] == grid[i - 1] || integrator.u_modified
+        push!(grid.steps, (0, 0))
+        return nothing
+    end
+    q = native_order(integrator)
+    offset = length(grid.coefficients)
+    if q > 3
+        tmp = integrator.tmp
+        with_interpolation_nvector(vec(tmp), integrator.ctx_handle) do nv
+            for k in 4:q
+                flag = native_derivative!(integrator, k, nv)
+                flag == 0 || error(lazy"GetDky failed for derivative $k with code $flag")
+                save_value!(grid.coefficients, tmp, uType, integrator.opts.save_idxs)
+            end
+            return nothing
+        end
+    end
+    push!(grid.steps, (q, offset))
+    return nothing
 end
 
-@inline function quintic_term(weights, y0, y1, dy0, dy1, z, dz)
-    a, b, c, d, e = weights
-    return a * (z - y0) + b * dz + c * (y1 - y0) + d * dy0 + e * dy1
+# With θ = (t - tₙ)/h, a native polynomial of degree q >= 3 is fixed by
+# its endpoint values and slopes and the q-3 derivatives of orders 4:q
+# at tₙ. Subtract the cubic Hermite part of each θ^k, so the remaining
+# contribution and its first derivative vanish at both ends.
+@inline function residual_weight(θ, k, ::Val{D}) where {D}
+    a = 3 - k
+    b = 2 - k
+    sign = isodd(k) ? -1 : 1
+    if D == 0
+        return θ^k - sign * θ^2 * (a + θ * b)
+    elseif D == 1
+        return k * θ^(k - 1) - sign * θ * (2 * a + 3 * θ * b)
+    elseif D == 2
+        return k * (k - 1) * θ^(k - 2) - sign * (2 * a + 6 * θ * b)
+    else
+        return k * (k - 1) * (k - 2) * θ^(k - 3) - sign * 6 * b
+    end
 end
 
 select_components(a, ::Nothing) = a
 select_components(a, idxs::Number) = a[idxs]
 select_components(a, idxs) = view(a, idxs)
 
-function add_correction!(val, id::SundialsInterpolation, tval, idxs, deriv::Val{D}, inplace = false) where {D}
-    (; t, u, du) = id.t.base
-    length(t) >= 3 && length(du) == length(t) || return val
-    i = max(2, searchsortedfirst(t, tval; rev = t[end] < t[1]))
-    i <= length(t) || return val
-    # The base interpolant can return a saved state by reference at a knot.
-    D <= 1 && (tval == t[i] || tval == t[i - 1]) && return val
-    h = t[i] - t[i - 1]
-    iszero(h) && return val
-    # Prefer the preceding step. Avoid ill-conditioned fits on disparate steps.
-    left = i > 2 ? (t[i - 1] - t[i - 2]) / h : zero(h)
-    right = i < length(t) ? (t[i + 1] - t[i]) / h : zero(h)
-    j = if 1 / 2 <= left <= 2
-        i - 2
-    elseif 1 / 2 <= right <= 2
-        i + 1
-    else
-        return val
-    end
-    θ = (tval - t[i - 1]) / h
-    x = (t[j] - t[i - 1]) / h
-    y0 = select_components(u[i - 1], idxs)
-    y1 = select_components(u[i], idxs)
-    dy0 = select_components(du[i - 1], idxs)
-    dy1 = select_components(du[i], idxs)
-    z = select_components(u[j], idxs)
-    dz = select_components(du[j], idxs)
-    weights = quintic_weights(θ, h, x, deriv)
-    if val isa StridedArray && y0 isa StridedArray
-        @inbounds @simd for k in eachindex(val, y0, y1, dy0, dy1, z, dz)
-            val[k] += quintic_term(weights, y0[k], y1[k], dy0[k], dy1[k], z[k], dz[k])
+# Adams starts at degree one. Its left derivative may disagree with the
+# previous step. At degree two the derivative varies linearly.
+@inline function low_order(y, v, w, θ, h, q, ::Val{D}) where {D}
+    Δ = q == 1 ? zero(w) : w - v
+    D == 0 && return y + h * θ * (w + θ * Δ / 2)
+    D == 1 && return w + θ * Δ
+    D == 2 && return Δ / h
+    return zero(w)
+end
+
+@inline function add_term(val, weight, derivative, inplace)
+    if val isa StridedArray && derivative isa StridedArray
+        @inbounds @simd for j in eachindex(val, derivative)
+            val[j] += weight * derivative[j]
         end
         return val
     elseif inplace || ismutable(val)
-        val .+= quintic_term.(Ref(weights), y0, y1, dy0, dy1, z, dz)
+        val .+= weight .* derivative
         return val
-    else
-        return val .+ quintic_term.(Ref(weights), y0, y1, dy0, dy1, z, dz)
     end
+    return val .+ weight .* derivative
+end
+
+function add_correction!(val, id::SundialsInterpolation, tval, idxs, deriv::Val{D}, inplace = false) where {D}
+    grid = id.t
+    t = grid.base.t
+    i = max(2, searchsortedfirst(t, tval; rev = t[end] < t[1]))
+    i - 1 <= length(grid.steps) || return val
+    # Saved states can be returned by reference.
+    D == 0 && (tval == t[i] || tval == t[i - 1]) && return val
+    q, offset = grid.steps[i - 1]
+    (q == 0 || q == 3) && return val
+    h = t[i] - t[i - 1]
+    θ = (tval - t[i]) / h
+    if q < 3
+        y = select_components(id.u[i], idxs)
+        v = select_components(id.du[i - 1], idxs)
+        w = select_components(id.du[i], idxs)
+        if val isa StridedArray && y isa StridedArray && v isa StridedArray && w isa StridedArray
+            @inbounds @simd for j in eachindex(val, y, v, w)
+                val[j] = low_order(y[j], v[j], w[j], θ, h, q, deriv)
+            end
+            return val
+        elseif inplace || ismutable(val)
+            val .= low_order.(y, v, w, θ, h, q, Ref(deriv))
+            return val
+        end
+        return low_order.(y, v, w, θ, h, q, Ref(deriv))
+    end
+    scale = h^(4 - D) / 24
+    for k in 4:q
+        weight = scale * residual_weight(θ, k, deriv)
+        data = select_components(grid.coefficients[offset + k - 3], idxs)
+        val = add_term(val, weight, data, inplace)
+        scale *= h / (k + 1)
+    end
+    return val
 end
 
 function base_interpolation(id::SundialsInterpolation)
@@ -121,7 +174,7 @@ function (id::SundialsInterpolation)(
     )
     base = base_interpolation(id)
     val = base(tvals, idxs, deriv, p, continuity)
-    id.dense && id.t.extend || return val
+    id.t.active || return val
     tvals isa Number && return add_correction!(val, id, tvals, idxs, deriv())
     for j in eachindex(tvals)
         val.u[j] = add_correction!(val.u[j], id, tvals[j], idxs, deriv())
@@ -134,7 +187,7 @@ function (id::SundialsInterpolation)(
     )
     base = base_interpolation(id)
     ret = base(out, tvals, idxs, deriv, p, continuity)
-    id.dense && id.t.extend || return ret
+    id.t.active || return ret
     if tvals isa Number
         add_correction!(out, id, tvals, idxs, deriv(), true)
     else

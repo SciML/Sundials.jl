@@ -1133,7 +1133,7 @@ function SciMLBase.__init(
         dense = dense,
         interp = ode_interpolation(
             alg, ts, ures, dures, dense,
-            save_everystep && isempty(saveat) && isempty(callbacks_internal) &&
+            is_explicit && save_everystep && isempty(saveat) && isempty(callbacks_internal) &&
                 isempty(tstops) && isempty(d_discontinuities)
         ),
         timeseries_errors = timeseries_errors,
