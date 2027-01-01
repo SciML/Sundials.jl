@@ -668,7 +668,7 @@ function SciMLBase.__init(
         callback_cache = nothing
     end
 
-    tspan = prob.tspan
+    tspan = Float64.(prob.tspan)
     t0 = tspan[1]
 
     tdir = sign(tspan[2] - tspan[1])
