@@ -466,13 +466,13 @@ end
             (:unstepped, true, false), (:unstepped, false, true),
             (:solved, true, true), (:fresh_failure, true, false),
         )
-        initialized, finalized = Ref(0), Ref(0)
+        initialized, finalized = Ref(0), Float64[]
         function initialize_callback(c, u, t, integ)
             initialized[] += 1
             return derivative_discontinuity!(integ, false)
         end
         function finalize_callback(c, u, t, integ)
-            finalized[] += 1
+            push!(finalized, t)
             if integ.sol.retcode == ReturnCode.InitialFailure
                 savevalues!(integ, true)
             end
@@ -490,17 +490,23 @@ end
         if start === :fresh_failure
             sol = solve(prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false)
             @test sol.retcode == ReturnCode.InitialFailure
-            @test initialized[] == finalized[] == 1
+            @test initialized[] == 1
+            @test finalized == [0.0]
             @test isempty(sol.t) && isempty(sol.u)
             continue
         end
 
         integ = init(prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false)
+        before = Float64[]
         if start === :solved
             @test successful_retcode(solve!(integ))
+            push!(before, 1.0)
         end
         active[] = false
         reinit!(integ, [1.0, 2.0]; t0 = 0.4, tf = 0.75, reinit_callbacks = enabled)
+        @test initialized[] == (enabled ? 2 : 1)
+        @test finalized == before
+        expected = start === :solved && !enabled ? before : [before; 0.4]
         derivative_discontinuity!(integ, true)
         sol = solve!(integ; early_free)
         @test sol.retcode == ReturnCode.InitialFailure
@@ -508,34 +514,43 @@ end
         @test isempty(sol.t) && isempty(sol.u)
         @test !integ.derivative_discontinuity
         @test isempty(integ.mem) == early_free
-        @test initialized[] == finalized[] == (enabled ? 2 : 1)
+        @test initialized[] == (enabled ? 2 : 1)
+        @test finalized == expected
         @test solve!(integ).retcode == ReturnCode.InitialFailure
-        @test initialized[] == finalized[] == (enabled ? 2 : 1)
+        @test initialized[] == (enabled ? 2 : 1)
+        @test finalized == expected
         @test isempty(integ.sol.u)
     end
 end
 
-@testset "Successful Brown restart finalizes at its endpoint" begin
-    function residual!(r, du, u, p, t)
+@testset "Brown restart keeps callback resources until solve! ends" begin
+    function residual!(r, du, u, active, t)
         r[1] = du[1] + u[1]
-        r[2] = u[2] - 1
+        r[2] = active[] ? u[2] - 1 : 1
         return nothing
     end
-    @testset "reinit_callbacks = $enabled" for enabled in (false, true)
+    @testset "$start, $restart, reinit_callbacks=$enabled" for start in (:unstepped, :stepped, :solved),
+            (restart, enabled) in ((:consistent, false), (:consistent, true), (:repair, true), (:failure, false), (:failure, true))
         mktempdir() do dir
-            path = joinpath(dir, "endpoints")
+            path = joinpath(dir, "lifecycle")
             stream = Ref{IOStream}()
             initialized, finalized = Float64[], Float64[]
             function initialize_callback(c, u, t, integ)
                 push!(initialized, t)
-                if !isassigned(stream) || !isopen(stream[])
+                if !isassigned(stream)
                     stream[] = open(path, "a")
+                else
+                    @test isopen(stream[])
+                    restart === :repair && (integ.p[] = true)
+                    get_du(integ)[1] = -u[1]
                 end
+                println(stream[], "init ", t)
+                flush(stream[])
                 return derivative_discontinuity!(integ, length(initialized) == 2)
             end
             function finalize_callback(c, u, t, integ)
                 push!(finalized, t)
-                println(stream[], t)
+                println(stream[], "end ", t)
                 flush(stream[])
                 close(stream[])
                 return nothing
@@ -545,9 +560,12 @@ end
                 initialize = initialize_callback, finalize = finalize_callback
             )
             t0, tf = 0.4, 0.75
-            x0 = enabled ? 1.0 : exp(t0)
+            initial_time = start === :unstepped && !enabled ? t0 : 0.0
+            original_end = start === :solved ? t0 : 1.0
+            x0 = start === :unstepped ? 1.0 : exp(t0)
+            active = Ref(true)
             prob = DAEProblem(
-                residual!, [-x0, 0.0], [x0, 1.0], (0.0, t0);
+                residual!, [-x0, 0.0], [x0, 1.0], (initial_time, original_end), active;
                 differential_vars = [true, false]
             )
             integ = init(
@@ -555,29 +573,56 @@ end
                 abstol = 1.0e-10, reltol = 1.0e-8
             )
             try
-                @test initialized == [0.0]
+                @test initialized == [initial_time]
                 @test isempty(finalized)
-                before = enabled ? Float64[] : [t0]
-                if !enabled
-                    solve!(integ)
-                    stream[] = open(path, "a")
+                records = ["init $initial_time"]
+                before = Float64[]
+                have_resource = start !== :solved || enabled || restart !== :failure
+                if start === :solved
+                    @test successful_retcode(solve!(integ))
+                    @test !isopen(stream[])
+                    push!(before, t0)
+                    push!(records, "end $t0")
+                    have_resource && (stream[] = open(path, "a"))
+                elseif start === :stepped
+                    step!(integ, t0, true)
+                    @test integ.t == t0
                 end
                 @test finalized == before
-                @test readlines(path) == string.(before)
-                @test isopen(stream[])
+                @test readlines(path) == records
+                @test isopen(stream[]) == have_resource
 
+                active[] = restart === :consistent
                 reinit!(integ, [1.0, 1.0]; t0, tf, reinit_callbacks = enabled)
-                @test initialized == (enabled ? [0.0, t0] : [0.0])
+                expected_initializations = enabled ? [initial_time, t0] : [initial_time]
+                enabled && push!(records, "init $t0")
+                @test initialized == expected_initializations
                 @test finalized == before
-                @test readlines(path) == string.(before)
-                @test isopen(stream[])
+                @test readlines(path) == records
+                @test isopen(stream[]) == have_resource
 
                 sol = solve!(integ)
-                @test sol.retcode == ReturnCode.Success
-                @test integ.t == tf
-                @test integ.u ≈ [exp(t0 - tf), 1.0] atol = 2.0e-6
-                @test finalized == [before; tf]
-                @test (readlines(path), isopen(stream[])) == (string.([before; tf]), false)
+                if restart === :failure
+                    @test sol.retcode == ReturnCode.InitialFailure
+                    @test integ.t == t0
+                    @test isempty(sol.t) && isempty(sol.u)
+                else
+                    @test sol.retcode == ReturnCode.Success
+                    @test integ.t == tf
+                    @test integ.u ≈ [exp(t0 - tf), 1.0] atol = 2.0e-6
+                end
+                final_time = restart === :failure ? t0 : tf
+                if have_resource
+                    push!(before, final_time)
+                    push!(records, "end $final_time")
+                end
+                @test finalized == before
+                @test (readlines(path), isopen(stream[])) == (records, false)
+                if restart === :failure
+                    @test solve!(integ).retcode == ReturnCode.InitialFailure
+                    @test finalized == before
+                    @test readlines(path) == records
+                end
             finally
                 isassigned(stream) && isopen(stream[]) && close(stream[])
             end

@@ -486,11 +486,8 @@ function DiffEqBase.reinit!(
         if !initialize_brown_restart!(integrator, tout)
             retcode = integrator.sol.retcode
             integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
-            if reinit_callbacks
-                finalize_callbacks!(integrator, false)
-                recovered_by_callback = initialize_callback_state!(integrator) &&
-                    initialize_brown_restart!(integrator, tout)
-            end
+            recovered_by_callback = reinit_callbacks && initialize_callback_state!(integrator) &&
+                initialize_brown_restart!(integrator, tout)
             if !recovered_by_callback
                 integrator.u_modified = false
                 integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
