@@ -183,6 +183,40 @@ end
     )
 end
 
+@testset "Restart replaces saved slopes" begin
+    decay!(du, u, p, t) = (du .= .-u)
+    prob = ODEProblem(decay!, [1.0, 2.0], (0.0, 2.0))
+    for alg in (CVODE_Adams(), CVODE_BDF(), ARKODE(Sundials.Explicit(); order = 6))
+        for save_idxs in (nothing, [2], 2)
+            integ = init(prob, alg; abstol = 1.0e-10, reltol = 1.0e-10, save_idxs)
+            solve!(integ)
+            u0 = [3.0, 4.0]
+            reinit!(integ, u0)
+            initial = save_idxs === nothing ? u0 : u0[save_idxs]
+            @test integ.sol.interp.du == [-initial]
+            sol = solve!(integ)
+            @test successful_retcode(sol)
+            @test length(sol.interp.du) == length(sol.u) == length(sol.t)
+            @test sol(0.73) ≈ initial .* exp(-0.73) rtol = 1.0e-6
+        end
+        for opts in ((; save_start = false), (; dense = false))
+            integ = init(prob, alg; opts...)
+            solve!(integ)
+            reinit!(integ)
+            @test isempty(integ.sol.interp.du)
+        end
+    end
+
+    # IDA starts with an initialized derivative buffer. Snapshot it like init does.
+    residual!(r, du, u, p, t) = (r .= du .- 1)
+    dae = DAEProblem(residual!, [1.0], [0.0], (0.0, 1.0); differential_vars = [true])
+    integ = init(dae, IDA())
+    solve!(integ)
+    reinit!(integ)
+    @test integ.sol.interp.du == [[1.0]]
+    @test only(integ.sol.interp.du) !== get_du(integ)
+end
+
 # IDA (DAE) solutions must satisfy the same type invariance.
 @testset "IDA solution type invariance" begin
     # trivial index-1 DAE: u1' = -u1, 0 = u2 - u1
