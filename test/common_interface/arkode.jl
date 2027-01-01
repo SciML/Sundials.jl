@@ -101,3 +101,13 @@ u0 = [1.0, 2.0]
     @test sol.retcode == ReturnCode.Success
     @test sol.u[end] ≈ 2 * exp(-1) * u0 rtol = 1.0e-2
 end
+
+@testset "ARKODE initialization with Float32 time" begin
+    rhs!(du, u, p, t) = (du[1] = -u[1]; nothing)
+    f = ODEFunction{true, Sundials.SciMLBase.FullSpecialize}(rhs!)
+    @testset "time $T initial save $save_start" for T in (Float32, Float64), save_start in (false, true)
+        prob = ODEProblem(f, [1.0], (zero(T), one(T)))
+        integrator = init(prob, ARKODE(); save_start)
+        @test successful_retcode(solve!(integrator))
+    end
+end

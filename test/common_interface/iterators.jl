@@ -23,6 +23,48 @@ u2 = copy(integrator.u)
 @test u1 != vec(prob.u0)
 @test u1 == u2
 
+@testset "Restart saveat schedule" begin
+    stationary!(du, u, p, t) = fill!(du, 0)
+    residual!(r, du, u, p, t) = copyto!(r, du)
+    ode = ODEProblem(stationary!, [1.0], (0.0, 1.0))
+    dae = DAEProblem(residual!, [0.0], [1.0], (0.0, 1.0); differential_vars = [true])
+    for (prob, alg) in ((ode, CVODE_BDF()), (ode, ARKODE()), (ode, ARKODE(Sundials.Explicit())), (dae, IDA()))
+        default = init(prob, alg)
+        reinit!(default; erase_sol = true)
+        @test isempty(default.opts.saveat)
+        for saveat in (0.25, 0.0:0.25:1.0, collect(0.0:0.25:1.0))
+            integ = init(prob, alg; saveat)
+            @test typeof(integ) === typeof(default)
+            sol = solve!(integ)
+            @test sol.retcode == ReturnCode.Success
+            @test sol.t == collect(0.0:0.25:1.0)
+
+            if alg isa IDA
+                fresh = init(prob, alg; saveat)
+                reinit!(fresh; erase_sol = true)
+                @test fresh.sol.t == [0.0]
+                restarted = solve!(fresh)
+                @test isequal(restarted.t, sol.t)
+                @test isequal(restarted.u, sol.u)
+                continue
+            end
+
+            reinit!(integ; erase_sol = true, saveat = [0.375])
+            @test integ.sol.t == [0.0]
+            @test solve!(integ).t == [0.0, 0.375, 1.0]
+
+            reinit!(integ; t0 = 0.125, erase_sol = true)
+            expected = saveat isa Number ? [0.125, 0.375, 0.625, 0.875, 1.0] :
+                [0.125, 0.25, 0.5, 0.75, 1.0]
+            restarted = solve!(integ)
+            @test restarted.retcode == ReturnCode.Success
+            @test restarted.t == expected
+            @test restarted.u == fill([1.0], length(expected))
+        end
+        @test_throws ArgumentError reinit!(default; saveat = 0.0)
+    end
+end
+
 f_terminate(u, p, t) = [2 * u[1]]
 u_positive(u, t, integrator) = u[1] > 0
 terminate_if_u_pos = DiscreteCallback(u_positive, terminate!)
@@ -75,4 +117,38 @@ end
         step!(integrator)
     end
     @test integrator.u[1] ≈ 2 + (2 * (1 - exp(-4)) + 8) * exp(-4) rtol = 1.0e-6
+end
+
+@testset "Accepted steps with rejected error tests" begin
+    decay!(du, u, p, t) = (du[1] = -u[1])
+    half_decay!(du, u, p, t) = (du[1] = -u[1] / 2)
+    residual!(r, du, u, p, t) = (r[1] = du[1] + u[1])
+    ode = ODEProblem(decay!, [1.0], (0.0, 1.0))
+    imex = SplitODEProblem(half_decay!, half_decay!, [1.0], (0.0, 1.0))
+    dae = DAEProblem(residual!, [-1.0], [1.0], (0.0, 1.0))
+
+    # A large first step forces error test failures. Save only accepted steps and t0.
+    for (problem, alg, dt, tol) in (
+            (ode, CVODE_BDF(), 0.25, 1.0e-6),
+            (ode, CVODE_Adams(), 0.25, 1.0e-6),
+            (ode, ARKODE(Sundials.Implicit()), 1.0, 1.0e-8),
+            (imex, ARKODE(Sundials.Implicit()), 1.0, 1.0e-8),
+            (ode, ARKODE(Sundials.Explicit()), 1.0, 1.0e-8),
+            (dae, IDA(), 0.25, 1.0e-6),
+        )
+        sol = solve(problem, alg; dt, abstol = tol / 100, reltol = tol, save_everystep = true)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.stats.nreject > 0
+        @test sol.stats.naccept == length(sol.t) - 1
+    end
+
+    # IDA can fail its error tests before the first successful step.
+    ramp!(r, du, u, p, t) = (r[1] = du[1] - t)
+    prob = DAEProblem(ramp!, [0.0], [1.0], (0.0, 1.0))
+    sol = solve(prob, IDA(); dt = 0.25, abstol = 1.0e-14, reltol = 1.0e-14)
+    @test sol.retcode == ReturnCode.Unstable
+    @test sol.t == [0.0]
+    @test sol.stats.nreject > 0
+    @test sol.stats.nnonlinconvfail == 0
+    @test sol.stats.naccept == 0
 end

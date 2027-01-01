@@ -199,13 +199,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnlist)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnlist)
     end
 
     if prob.f.mass_matrix != LinearAlgebra.I
@@ -651,13 +645,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnlist)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnlist)
     end
 
     if reltol isa AbstractArray
@@ -680,7 +668,7 @@ function SciMLBase.__init(
         callback_cache = nothing
     end
 
-    tspan = prob.tspan
+    tspan = Float64.(prob.tspan)
     t0 = tspan[1]
 
     tdir = sign(tspan[2] - tspan[1])
@@ -1209,9 +1197,9 @@ function SciMLBase.__init(
     return integrator
 end # function solve
 
-function tstop_saveat_disc_handling(tstops, d_discontinuities, saveat, tdir, tspan, tType)
-    tstops_internal = DataStructures.BinaryMinHeap{tType}()
-    saveat_internal = DataStructures.BinaryMinHeap{tType}()
+function tstop_saveat_disc_handling(tstops, d_discontinuities, saveat, tdir, tspan, ::Type{T}) where {T}
+    tstops_internal = DataStructures.BinaryMinHeap{T}()
+    saveat_internal = DataStructures.BinaryMinHeap{T}()
 
     t0, tf = tspan
     tdir_t0 = tdir * t0
@@ -1284,13 +1272,7 @@ function SciMLBase.__init(
     verbose = _process_verbose_param(verbose)
 
     if !isempty(kwargs)
-        warned = DiffEqBase.check_keywords(alg, kwargs, warnida)
-        if warned
-            @SciMLMessage(
-                "Unrecognized keyword arguments passed to Sundials solver.",
-                verbose, :inconsistent_input
-            )
-        end
+        DiffEqBase.check_keywords(alg, kwargs, warnida)
     end
 
     if reltol isa AbstractArray
@@ -1936,10 +1918,7 @@ function DiffEqBase.solve!(
         )
         push!(integrator.sol.t, tend)
         if integrator.opts.dense
-            save_value!(
-                integrator.sol.interp.du, get_du(integrator), uType,
-                integrator.opts.save_idxs
-            )
+            save_derivative!(integrator, uType)
         end
         record_discrete_state!(integrator; finalizing = true)
     end
@@ -2000,6 +1979,7 @@ end
 
 function fill_stats!(integrator::AbstractSundialsIntegrator) end
 
+# SUNDIALS counts successful steps separately from failed error tests.
 function fill_stats!(integrator::CVODEIntegrator)
     stats = integrator.sol.stats
     mem = integrator.mem
@@ -2011,7 +1991,7 @@ function fill_stats!(integrator::CVODEIntegrator)
     CVodeGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     CVodeGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     CVodeGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     CVodeGetNumNonlinSolvConvFails(mem, tmp)
@@ -2056,7 +2036,7 @@ function fill_stats!(
     ARKStepGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     ARKStepGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     integrator.alg.stiffness !== Explicit() && ARKStepGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     integrator.alg.stiffness !== Explicit() && ARKStepGetNumNonlinSolvConvFails(mem, tmp)
@@ -2101,7 +2081,7 @@ function fill_stats!(
     ERKStepGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     ERKStepGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     # No nonlinear solver iterations or convergence failures for explicit methods
     stats.nnonliniter = 0
     stats.nnonlinconvfail = 0
@@ -2120,7 +2100,7 @@ function fill_stats!(integrator::IDAIntegrator)
     IDAGetNumErrTestFails(mem, tmp)
     stats.nreject = tmp[]
     IDAGetNumSteps(mem, tmp)
-    stats.naccept = tmp[] - stats.nreject
+    stats.naccept = tmp[]
     IDAGetNumNonlinSolvIters(mem, tmp)
     stats.nnonliniter = tmp[]
     IDAGetNumNonlinSolvConvFails(mem, tmp)
