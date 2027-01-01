@@ -3,6 +3,7 @@ using SciMLBase: NoInit
 using DAEProblemLibrary: prob_dae_resrob
 using DiffEqCallbacks
 using DiffEqBase
+using FixedSizeArrays: FixedSizeVector
 
 # Test DAE
 mutable struct precflags
@@ -193,6 +194,46 @@ sol = solve(prob, IDA(), initializealg = Sundials.BrownFullBasicInit())
 # test that the callback flipping p caused u[2] to get flipped.
 first_t = findfirst(isequal(0.5), sol.t)
 @test sol.u[first_t][2] ≈ -sol.u[first_t + 1][2]
+
+@testset "Out-of-place IDA restart keeps the live state" begin
+    residual(du, u, p, t) = [du[1] + u[1], u[2] - u[1]^2]
+    exact(t) = [exp(-t), exp(-2t)]
+
+    @testset "$state, $initializealg" for state in (Vector, FixedSizeVector),
+            (initializealg, z_guess) in ((DefaultInit(), 1.0), (BrownFullBasicInit(), 2.0))
+        prob = DAEProblem(
+            residual, state([-1.0, -2.0]), state(exact(0.0)), (0.0, 1.0);
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg, dense = false, saveat = [0.5, 1.0],
+            abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        owned = integ.u
+        previous = integ.uprev
+        guess = state([1.0, z_guess])
+        replacement = copy(guess)
+        for u0 in (guess, owned, replacement)
+            reinit!(integ, u0)
+            @test integ.u === owned
+            @test integ.uprev === previous
+            @test integ.uprev == u0
+            @test isapprox(integ.u, exact(0.0); atol = 1.0e-6, rtol = 0)
+            @test only(integ.sol.t) == 0.0
+            @test isapprox(only(integ.sol.u), exact(0.0); atol = 1.0e-6, rtol = 0)
+        end
+
+        step!(integ, 0.5, true)
+        @test integ.t == 0.5
+        @test isapprox(integ.u, exact(0.5); atol = 1.0e-6, rtol = 0)
+        sol = solve!(integ)
+        @test successful_retcode(sol)
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test all(isapprox(u, exact(t); atol = 1.0e-6, rtol = 0) for (u, t) in zip(sol.u, sol.t))
+        @test isapprox(integ.u, exact(1.0); atol = 1.0e-6, rtol = 0)
+        @test guess == replacement == [1.0, z_guess]
+    end
+end
 
 @testset "Consistent IDA restart save" begin
     function restart_residual!(res, du, u, p, t)

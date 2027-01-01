@@ -440,7 +440,8 @@ function DiffEqBase.reinit!(
     if erase_sol
         integrator.sol = fresh_discrete_solution(integrator, clock_span)
     end
-    if isinplace(integrator.sol.prob)
+    # IDA writes its results into the NVector that aliases the original state.
+    if (integrator isa IDAIntegrator && u0 isa AbstractArray) || isinplace(integrator.sol.prob)
         copyto!(integrator.u, u0)
         copyto!(integrator.uprev, integrator.u)
     else
