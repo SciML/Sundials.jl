@@ -195,6 +195,52 @@ sol = solve(prob, IDA(), initializealg = Sundials.BrownFullBasicInit())
 first_t = findfirst(isequal(0.5), sol.t)
 @test sol.u[first_t][2] ≈ -sol.u[first_t + 1][2]
 
+@testset "In-place IDA restart from a matrix or flat checkpoint" begin
+    start = [1.0 4.0; 3.0 7.0]
+    rate = [2.0 -1.0; 0.0 0.0]
+    function residual!(r, du, u, p, t)
+        r[1, 1] = du[1, 1] - 2
+        r[2, 1] = u[2, 1] - 3
+        r[1, 2] = du[1, 2] + 1
+        r[2, 2] = u[2, 2] - 7
+        return nothing
+    end
+    prob = DAEProblem(
+        residual!, copy(rate), start + 2rate, (0.0, 1.0);
+        differential_vars = Bool[1 1; 0 0]
+    )
+
+    @testset "checkpoint size = $(size(checkpoint))" for checkpoint in (copy(start), vec(copy(start)))
+        integ = init(
+            prob, IDA(); dense = false, saveat = [0.5, 1.0], abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        initial = copy(integ.u)
+        @test_throws DimensionMismatch reinit!(integ, [8.0, 9.0, 10.0]; t0 = 0.25)
+        @test integ.t == only(integ.sol.t) == 0.0
+        @test integ.u == only(integ.sol.u) == initial
+
+        original_checkpoint = copy(checkpoint)
+        reinit!(integ, checkpoint)
+        @test size(integ.u) == size(integ.uprev) == size(start)
+        @test integ.u == integ.uprev == only(integ.sol.u) == start
+        SciMLBase.derivative_discontinuity!(integ, true)
+        step!(integ, 0.5, true)
+        @test integ.t == 0.5
+        @test isapprox(integ.u, start + 0.5rate; atol = 1.0e-8, rtol = 0)
+        sol = solve!(integ)
+        @test successful_retcode(sol)
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test all(size(u) == size(start) && isapprox(u, start + t * rate; atol = 1.0e-8, rtol = 0) for (u, t) in zip(sol.u, sol.t))
+        @test isapprox(integ.u, start + rate; atol = 1.0e-8, rtol = 0)
+        @test checkpoint == original_checkpoint
+    end
+
+    oop = DAEProblem((du, u, p, t) -> du - rate, copy(rate), copy(start), prob.tspan)
+    integ = init(oop, IDA(); dense = false)
+    @test_throws DimensionMismatch reinit!(integ, vec(start .+ 1))
+    @test integ.u == only(integ.sol.u) == start
+end
+
 @testset "Out-of-place IDA restart keeps the live state" begin
     residual(du, u, p, t) = [du[1] + u[1], u[2] - u[1]^2]
     exact(t) = [exp(-t), exp(-2t)]
