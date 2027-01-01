@@ -223,6 +223,11 @@ first_t = findfirst(isequal(0.5), sol.t)
             @test isapprox(only(integ.sol.u), exact(0.0); atol = 1.0e-6, rtol = 0)
         end
 
+        @test_throws DimensionMismatch reinit!(integ, state([2.0]))
+        @test isapprox(integ.u, exact(0.0); atol = 1.0e-6, rtol = 0)
+        @test only(integ.sol.t) == 0.0
+        @test isapprox(only(integ.sol.u), exact(0.0); atol = 1.0e-6, rtol = 0)
+
         step!(integ, 0.5, true)
         @test integ.t == 0.5
         @test isapprox(integ.u, exact(0.5); atol = 1.0e-6, rtol = 0)
@@ -260,6 +265,35 @@ end
         @test integ.u ≈ [1.0, 1.0]
         @test only(integ.sol.t) == 0.125
         @test integ.sol.u == saved
+    end
+end
+
+@testset "Out-of-place OverrideInit preserves the checkpoint" begin
+    residual(du, u, p, t) = [du[1] - 2.0, u[2] - 3.0]
+    initprob = SciMLBase.NonlinearProblem((u, p) -> u .- 1.0, [0.5, 0.5])
+    @testset "borrowed = $borrowed" for borrowed in (true, false)
+        checkpoint = [1.0, 3.0]
+        initdata = SciMLBase.OverrideInitData(
+            initprob, nothing, _ -> (borrowed ? checkpoint : copy(checkpoint)), nothing
+        )
+        f = SciMLBase.DAEFunction{false}(residual; initialization_data = initdata)
+        prob = DAEProblem(
+            f, [2.0, 0.0], [1.0, 3.0], (0.0, 1.0); differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); dense = false, saveat = [0.5, 1.0], abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        reinit!(integ, [5.0, 3.0]; reinit_callbacks = false)
+        @test checkpoint == [1.0, 3.0]
+        @test integ.u == [1.0, 3.0]
+        @test only(integ.sol.t) == 0.0
+        @test only(integ.sol.u) == [1.0, 3.0]
+
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test all(isapprox(u, [1 + 2t, 3.0]; atol = 1.0e-6, rtol = 0) for (u, t) in zip(sol.u, sol.t))
+        @test checkpoint == [1.0, 3.0]
     end
 end
 
