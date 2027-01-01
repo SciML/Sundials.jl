@@ -519,7 +519,11 @@ function SciMLBase.__init(
         ts,
         ures;
         dense = dense,
-        interp = SciMLBase.BasicInterpolation(ts, ures, dures, dense),
+        interp = ode_interpolation(
+            alg, ts, ures, dures, dense,
+            save_everystep && isempty(saveat) && isempty(callbacks_internal) &&
+                isempty(tstops) && isempty(d_discontinuities)
+        ),
         timeseries_errors = timeseries_errors,
         stats = SciMLBase.DEStats(0),
         calculate_error = false
@@ -1127,7 +1131,11 @@ function SciMLBase.__init(
         ts,
         ures;
         dense = dense,
-        interp = SciMLBase.BasicInterpolation(ts, ures, dures, dense),
+        interp = ode_interpolation(
+            alg, ts, ures, dures, dense,
+            save_everystep && isempty(saveat) && isempty(callbacks_internal) &&
+                isempty(tstops) && isempty(d_discontinuities)
+        ),
         timeseries_errors = timeseries_errors,
         stats = SciMLBase.DEStats(0),
         calculate_error = false

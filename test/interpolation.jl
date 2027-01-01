@@ -96,6 +96,62 @@ end
     end
 end
 
+@testset "High-order post-solve dense output" begin
+    growth!(du, u, p, t) = (du .= 1.01 .* u)
+    u0 = [1.0 0.5; 0.25 0.75]
+    for alg in (CVODE_Adams(), ARKODE(Sundials.Explicit(); order = 6))
+        for tspan in ((0.0, 10.0), (10.0, 0.0))
+            prob = ODEProblem(growth!, u0, tspan)
+            sol = solve(prob, alg; reltol = 1.0e-10, abstol = 1.0e-13)
+            @test successful_retcode(sol)
+            grid = range(tspan...; length = 21)
+            exact(t) = u0 .* exp(1.01 * (t - tspan[1]))
+            states = deepcopy(sol.u)
+            values = sol(grid)
+            @test maximum(
+                maximum(abs, values.u[i] - exact(t)) / maximum(abs, exact(t))
+                    for (i, t) in enumerate(grid)
+            ) < 1.0e-7
+            t = grid[10]
+            out = view(zeros(3, 2), 1:2, :)
+            sol(out, t)
+            @test out ≈ @inferred(sol(t))
+            @test out ≈ values.u[10]
+            @test sol(t; idxs = 2) ≈ out[2]
+            @test sol(t; idxs = [2, 1]) ≈ out[[2, 1]]
+            @test sol(t, Val{1}) ≈ ForwardDiff.derivative(sol, t)
+            @test sol(sol.t).u == states
+            @test sol.u == states
+        end
+
+        # A discontinuity can separate otherwise comparable steps. Do not
+        # draw on values from the other side when applying the correction.
+        prob = ODEProblem(growth!, u0, (0.0, 10.0))
+        cb = DiscreteCallback((u, t, integrator) -> t == 5, integrator -> (integrator.u .*= 2))
+        sol = solve(prob, alg; callback = cb, tstops = [5.0])
+        cubic = SciMLBase.BasicInterpolation(sol.t, sol.u, sol.interp.du, true)
+        @test successful_retcode(sol)
+        @test sol(4.99) == cubic(4.99, nothing, Val{0}, nothing)
+        @test sol(5.01) == cubic(5.01, nothing, Val{0}, nothing)
+    end
+end
+
+@testset "Quintic Hermite interpolation on unequal steps" begin
+    # A quintic, including its first three derivatives, is reproduced exactly.
+    for t in ([0.0, 0.75, 2.0], [2.0, 0.75, 0.0])
+        u = t .^ 5
+        du = 5 .* t .^ 4
+        interp = Sundials.ode_interpolation(CVODE_Adams(), t, u, du, true, true)
+        for x in (0.25, 1.5)
+            @test interp(x, nothing, Val{0}, nothing) ≈ x^5
+            @test interp(x, nothing, Val{1}, nothing) ≈ 5x^4
+            @test interp(x, nothing, Val{2}, nothing) ≈ 20x^3
+            @test interp(x, nothing, Val{3}, nothing) ≈ 60x^2
+        end
+        @test u == t .^ 5
+    end
+end
+
 @testset "Dense derivative saves" begin
     decay!(du, u, p, t) = (du .= .-p .* u)
     prob = ODEProblem(decay!, ones(2), (0.0, 1.0), [1.0, 2.0])
