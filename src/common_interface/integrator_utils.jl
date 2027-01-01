@@ -276,8 +276,9 @@ modified, this function needs to be called in order to update the solver's
 internal datastructures to re-gain consistency.
 """
 function IDAReinit!(integrator::IDAIntegrator)
-    IDAReInit(integrator.mem, integrator.t, integrator.u_nvec, integrator.du_nvec)
-    return integrator.u_modified = false
+    flag = IDAReInit(integrator.mem, integrator.t, integrator.u_nvec, integrator.du_nvec)
+    integrator.u_modified = false
+    return flag
 end
 
 function handle_callback_modifiers!(integrator::IDAIntegrator, callback_initializealg = nothing)
@@ -464,7 +465,20 @@ function DiffEqBase.reinit!(
     end
 
     integrator.u_modified = false
-    handle_callback_modifiers!(integrator)
+    if integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
+        # IDA can only return consistent initial conditions before its first solve.
+        integrator.flag = IDAReinit!(integrator)
+        if integrator.flag >= 0
+            tout = tspan[1] == tspan[2] ? nothing : tspan[2]
+            initialize_brown!(integrator, integrator.initializealg, tout)
+        end
+        if integrator.flag < 0
+            integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
+            return nothing
+        end
+    else
+        handle_callback_modifiers!(integrator)
+    end
 
     if erase_sol
         if integrator.opts.save_start

@@ -244,3 +244,42 @@ end
         @test endpoint == saved_endpoint
     end
 end
+
+@testset "Consistent IDA restart after stepping" begin
+    function exact_state(t)
+        x = 0.4 + 0.9 * exp(-1.7 * t) + 0.2 * sin(2.3 * t)
+        return [x, x^2 + 0.25 * cos(2 * t)]
+    end
+    function residual!(res, du, u, p, t)
+        x, z = u
+        res[1] = du[1] + 1.7 * (x - 0.4 - 0.2 * sin(2.3 * t)) - 0.46 * cos(2.3 * t)
+        res[2] = z - x^2 - 0.25 * cos(2 * t)
+        return nothing
+    end
+    prob = DAEProblem(
+        residual!, [-1.07, 0.0], exact_state(0.0), (0.0, 1.0);
+        differential_vars = [true, false]
+    )
+    step_time, tf = 0.47, 1.35
+    @testset "save_idxs = $save_idxs, t0 = $t0" for save_idxs in (nothing, [2, 1], 2), t0 in (step_time, last(prob.tspan))
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), save_idxs,
+            dense = false, save_start = true, abstol = 1.0e-11, reltol = 1.0e-9
+        )
+        step!(integ, step_time, true)
+        @test integ.t == step_time
+        guess = t0 == step_time ? copy(integ.u) : exact_state(t0)
+        guess[2] += 0.75
+        reinit!(integ, guess; t0, tf, reinit_callbacks = false)
+        @test integ.t == t0
+        @test only(integ.sol.t) == t0
+        @test abs(integ.u[2] - integ.u[1]^2 - 0.25 * cos(2 * t0)) <= 2.0e-6
+        @test isapprox(integ.u, exact_state(t0); atol = 2.0e-6, rtol = 0)
+        expected = save_idxs === nothing ? exact_state(t0) : exact_state(t0)[save_idxs]
+        @test isapprox(only(integ.sol.u), expected; atol = 2.0e-6, rtol = 0)
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == tf
+        @test isapprox(integ.u, exact_state(tf); atol = 2.0e-6, rtol = 0)
+    end
+end
