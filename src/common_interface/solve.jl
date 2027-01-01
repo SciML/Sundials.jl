@@ -1865,6 +1865,7 @@ function DiffEqBase.solve!(
         integrator::AbstractSundialsIntegrator; early_free = false,
         calculate_error = false
     )
+    failed_brown_initialization(integrator) && return integrator.sol
     uType = typeof(integrator.sol.prob.u0)
     if uType <: Number
         # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
@@ -2112,24 +2113,24 @@ function fill_stats!(integrator::IDAIntegrator)
 end
 
 function initialize_callbacks!(integrator, initialize_save = true)
-    t = integrator.t
-    u = integrator.u
-    callbacks = integrator.opts.callback
+    u_modified = initialize_callback_state!(integrator)
+    u_modified && handle_callback_modifiers!(integrator)
+    return save_callback_initialization!(integrator, u_modified, initialize_save)
+end
+
+function initialize_callback_state!(integrator)
     integrator.u_modified = true
+    return initialize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
+end
 
-    u_modified = initialize!(callbacks, u, t, integrator)
-
-    # if the user modifies u, we need to fix current values
-    if u_modified
-        handle_callback_modifiers!(integrator)
-
-        if initialize_save &&
-                (
-                any((c) -> c.save_positions[2], callbacks.discrete_callbacks) ||
-                    any((c) -> c.save_positions[2], callbacks.continuous_callbacks)
-            )
-            savevalues!(integrator, true)
-        end
+function save_callback_initialization!(integrator, save_modified_state, initialize_save)
+    callbacks = integrator.opts.callback
+    if initialize_save && save_modified_state &&
+            (
+            any((c) -> c.save_positions[2], callbacks.discrete_callbacks) ||
+                any((c) -> c.save_positions[2], callbacks.continuous_callbacks)
+        )
+        savevalues!(integrator, true)
     end
 
     # reset this as it is now handled so the integrators should proceed as normal

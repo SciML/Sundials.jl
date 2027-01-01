@@ -27,7 +27,17 @@ function SciMLBase.initialize_dae!(
     end
 end
 
+function initialize_brown_restart!(integrator::IDAIntegrator, tout)
+    # IDA can only return consistent initial conditions before its first solve.
+    integrator.flag = IDAReinit!(integrator)
+    if integrator.flag >= 0
+        initialize_brown!(integrator, integrator.initializealg, tout)
+    end
+    return integrator.flag >= 0
+end
+
 function initialize_brown!(integrator::IDAIntegrator, initializealg::BrownFullBasicInit, tout = nothing)
+    integrator.userfun.p = integrator.p
     integrator.f(integrator.tmp, integrator.du, integrator.u, integrator.p, integrator.t)
     # Use abstol from algorithm parameter (defaults to 1e-10)
     if any(abs.(integrator.tmp) .>= initializealg.abstol)

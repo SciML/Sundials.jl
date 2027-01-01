@@ -465,16 +465,17 @@ function DiffEqBase.reinit!(
     end
 
     integrator.u_modified = false
+    recovered_by_callback = false
     if integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
-        # IDA can only return consistent initial conditions before its first solve.
-        integrator.flag = IDAReinit!(integrator)
-        if integrator.flag >= 0
-            tout = tspan[1] == tspan[2] ? nothing : tspan[2]
-            initialize_brown!(integrator, integrator.initializealg, tout)
-        end
-        if integrator.flag < 0
-            integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
-            return nothing
+        tout = tspan[1] == tspan[2] ? nothing : tspan[2]
+        if !initialize_brown_restart!(integrator, tout)
+            recovered_by_callback = reinit_callbacks && initialize_callback_state!(integrator) &&
+                initialize_brown_restart!(integrator, tout)
+            if !recovered_by_callback
+                integrator.u_modified = false
+                integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
+                return nothing
+            end
         end
     else
         handle_callback_modifiers!(integrator)
@@ -504,7 +505,10 @@ function DiffEqBase.reinit!(
     elseif integrator.opts.save_start
         record_discrete_start!(integrator)
     end
-    if reinit_callbacks
+    if recovered_by_callback
+        # The first restart save already contains the callback's recovered state.
+        save_callback_initialization!(integrator, !(erase_sol && integrator.opts.save_start), initialize_save)
+    elseif reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     end
 

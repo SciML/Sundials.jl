@@ -1,5 +1,5 @@
 using Sundials, Test
-using SciMLBase: NoInit
+using SciMLBase: NoInit, derivative_discontinuity!, get_du
 using DAEProblemLibrary: prob_dae_resrob
 using DiffEqCallbacks
 using DiffEqBase
@@ -281,5 +281,121 @@ end
         @test sol.retcode == ReturnCode.Success
         @test last(sol.t) == tf
         @test isapprox(integ.u, exact_state(tf); atol = 2.0e-6, rtol = 0)
+    end
+end
+
+@testset "IDA restart callback recovery" begin
+    function residual!(r, du, u, active, t)
+        r[1] = du[1] + u[1]
+        r[2] = active[] ? u[2] - 1 : 1
+        return nothing
+    end
+
+    @testset "$repair, stepped=$stepped, save_start=$save_start, initialize_save=$initialize_save" for stepped in (false, true),
+            (repair, save_start, initialize_save) in (
+                (:consistent, true, true), (:reproject, true, true),
+                (:reproject, false, true), (:reproject, false, false),
+                (:impossible, true, true), (:unmodified, true, true), (:disabled, true, true),
+                (:success, true, true),
+            )
+        active, calls = Ref(true), Ref(0)
+        saves_seen = Ref(0)
+        function initialize_callback(c, u, t, integ)
+            calls[] += 1
+            if calls[] > 1
+                saves_seen[] = length(integ.sol.u)
+                if repair === :success
+                    u[1] = 2.0
+                elseif repair in (:consistent, :reproject, :disabled)
+                    integ.p[] = true
+                end
+                get_du(integ)[1] = -u[1]
+            end
+            return derivative_discontinuity!(integ, calls[] > 1 && repair !== :unmodified)
+        end
+        callback = DiscreteCallback(
+            (u, t, integ) -> false, identity;
+            initialize = initialize_callback, save_positions = (false, true)
+        )
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, 1.0], (0.0, 1.0), active;
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), callback, dense = false,
+            save_start, save_everystep = false, abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        stepped && step!(integ, 0.2, true)
+        t0 = repair === :success ? 0.4 : 1.0
+        tf = t0 + 0.75
+        active[] = repair === :success
+        z = repair === :reproject ? 2.0 : 1.0
+        reinit!(integ, [1.0, z]; t0, tf, reinit_callbacks = repair !== :disabled, initialize_save)
+        @test calls[] == (repair === :disabled ? 1 : 2)
+        @test saves_seen[] == (repair === :success ? 1 : 0)
+
+        if repair in (:impossible, :unmodified, :disabled)
+            @test integ.sol.retcode == ReturnCode.InitialFailure
+            @test isempty(integ.sol.t) && isempty(integ.sol.u)
+            step!(integ)
+            @test solve!(integ).retcode == ReturnCode.InitialFailure
+            @test integ.t == t0 && isempty(integ.sol.t)
+            active[] = true
+            reinit!(integ, [1.0, 1.0]; t0, tf, reinit_callbacks = false)
+            @test calls[] == (repair === :disabled ? 1 : 2)
+        elseif repair === :success
+            @test integ.sol.t == [t0, t0]
+            @test integ.sol.u ≈ [[1.0, 1.0], [2.0, 1.0]]
+        else
+            saved = save_start || initialize_save
+            @test integ.sol.t == (saved ? [t0] : Float64[])
+            if saved
+                @test only(integ.sol.u) ≈ [1.0, 1.0]
+            else
+                @test isempty(integ.sol.u)
+            end
+        end
+
+        x0 = repair === :success ? 2.0 : 1.0
+        @test integ.sol.retcode == ReturnCode.Default
+        @test integ.u ≈ [x0, 1.0] atol = 1.0e-8
+        @test get_du(integ)[1] ≈ -x0 atol = 1.0e-8
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == tf
+        @test last(sol.u) ≈ [x0 * exp(-(tf - t0)), 1.0] atol = 1.0e-7
+    end
+end
+
+@testset "IDA restart uses current parameters" begin
+    function residual!(r, du, u, p, t)
+        r[1] = du[1] + p[1] * u[1]
+        r[2] = u[2] - p[1]
+        return nothing
+    end
+    @testset "replace=$replace" for replace in (false, true)
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, 1.0], (0.0, 1.0), [1.0];
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), dense = false,
+            abstol = 1.0e-9, reltol = 1.0e-7
+        )
+        t0, tf = 0.4, 0.75
+        step!(integ, t0, true)
+        if replace
+            integ.p = [1.1]
+        else
+            integ.p[1] = 1.1
+        end
+        reinit!(integ, [integ.u[1], 1.1]; t0, tf, reinit_callbacks = false)
+        @test integ.u ≈ [exp(-t0), 1.1] atol = 2.0e-6
+        @test get_du(integ)[1] ≈ -1.1 * exp(-t0) atol = 2.0e-6
+        @test only(integ.sol.u) == integ.u
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == tf
+        @test last(sol.u) ≈ [exp(-t0 - 1.1 * (tf - t0)), 1.1] atol = 2.0e-6
     end
 end

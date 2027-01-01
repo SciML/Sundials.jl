@@ -341,6 +341,12 @@ function DiffEqBase.check_error(integrator::AbstractSundialsIntegrator)
     return interpret_sundials_retcode(integrator.flag)
 end
 
+failed_brown_initialization(::AbstractSundialsIntegrator) = false
+function failed_brown_initialization(integrator::IDAIntegrator)
+    return integrator.initializealg isa BrownFullBasicInit &&
+        integrator.flag < 0 && integrator.sol.retcode == ReturnCode.InitialFailure
+end
+
 SciMLBase.postamble!(integrator::AbstractSundialsIntegrator) = nothing
 # No-op postamble! to make DiffEqBase.check_error! (and hence iterator interface
 # implemented in DiffEqBase) work.
@@ -354,6 +360,7 @@ before_next_stop(i::AbstractSundialsIntegrator) = i.tdir * (i.t - next_stop_time
 before_next_stop(i::CVODEIntegrator) = i.tdir * i.t < first(i.opts.tstops)
 
 @inline function DiffEqBase.step!(integrator::AbstractSundialsIntegrator)
+    failed_brown_initialization(integrator) && return nothing
     handle_pending_modifications!(integrator)
     if integrator.opts.advance_to_tstop
         # The call to first is an overload of Base.first implemented in DataStructures
