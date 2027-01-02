@@ -1,11 +1,14 @@
+struct NativeHistory{U}
+    steps::Vector{Tuple{Int, Int}} # order and coefficient offset for each saved interval
+    coefficients::Vector{U}
+end
+
 # Keep the ordinary BasicInterpolation for non-dense solutions, exact saves,
 # sensitivity mode and the cubic part of the native polynomial. The two
 # interpolants share t, u and du, and keep the same type across save options.
 struct NativeGrid{T, I, U} <: AbstractVector{T}
     base::I
-    active::Bool
-    steps::Vector{Tuple{Int, Int}} # order and coefficient offset for each saved interval
-    coefficients::Vector{U}
+    history::Union{Nothing, NativeHistory{U}}
 end
 Base.size(grid::NativeGrid) = size(grid.base.t)
 Base.getindex(grid::NativeGrid, i::Int) = grid.base.t[i]
@@ -22,20 +25,22 @@ function ode_interpolation(alg, t, u, du, dense, regular)
     else
         return base
     end
-    grid = NativeGrid{eltype(t), typeof(base), eltype(du)}(
-        base, dense && regular && high_order, Tuple{Int, Int}[], similar(du, 0)
-    )
+    history = dense && regular && high_order ?
+        NativeHistory(Tuple{Int, Int}[], similar(du, 0)) : nothing
+    grid = NativeGrid{eltype(t), typeof(base), eltype(du)}(base, history)
     return SciMLBase.BasicInterpolation(grid, u, du, dense)
 end
 
 function SciMLBase.interp_summary(id::SundialsInterpolation)
-    return id.t.active ? "Native SUNDIALS dense output" : SciMLBase.interp_summary(id.t.base)
+    return id.t.history !== nothing ? "Native SUNDIALS dense output" : SciMLBase.interp_summary(id.t.base)
 end
 
 reset_native_steps!(id) = nothing
 function reset_native_steps!(id::SundialsInterpolation)
-    empty!(id.t.steps)
-    empty!(id.t.coefficients)
+    history = id.t.history
+    history === nothing && return nothing
+    empty!(history.steps)
+    empty!(history.coefficients)
     return nothing
 end
 
@@ -55,30 +60,31 @@ native_derivative!(i::ARKODEIntegrator, k, nv) = ERKStepGetDky(i.mem, i.t, Cint(
 save_native_step!(id, integrator, uType) = nothing
 function save_native_step!(id::SundialsInterpolation, integrator, uType)
     grid = id.t
-    grid.active && integrator.flag >= 0 || return nothing
+    history = grid.history
+    history !== nothing && integrator.flag >= 0 || return nothing
     i = length(grid)
     i >= 2 || return nothing
-    while length(grid.steps) < i - 2
-        push!(grid.steps, (0, 0))
+    while length(history.steps) < i - 2
+        push!(history.steps, (0, 0))
     end
     if grid[i - 1] != integrator.tprev || grid[i] == grid[i - 1] || integrator.u_modified
-        push!(grid.steps, (0, 0))
+        push!(history.steps, (0, 0))
         return nothing
     end
     q = native_order(integrator)
-    offset = length(grid.coefficients)
+    offset = length(history.coefficients)
     if q > 3
         tmp = integrator.tmp
         with_interpolation_nvector(vec(tmp), integrator.ctx_handle) do nv
             for k in 4:q
                 flag = native_derivative!(integrator, k, nv)
                 flag == 0 || error(lazy"GetDky failed for derivative $k with code $flag")
-                save_value!(grid.coefficients, tmp, uType, integrator.opts.save_idxs)
+                save_value!(history.coefficients, tmp, uType, integrator.opts.save_idxs)
             end
             return nothing
         end
     end
-    push!(grid.steps, (q, offset))
+    push!(history.steps, (q, offset))
     return nothing
 end
 
@@ -130,12 +136,14 @@ end
 
 function add_correction!(val, id::SundialsInterpolation, tval, idxs, deriv::Val{D}, inplace = false) where {D}
     grid = id.t
+    history = grid.history
+    history === nothing && return val
     t = grid.base.t
     i = max(2, searchsortedfirst(t, tval; rev = t[end] < t[1]))
-    i - 1 <= length(grid.steps) || return val
+    i - 1 <= length(history.steps) || return val
     # Saved states can be returned by reference.
     D == 0 && (tval == t[i] || tval == t[i - 1]) && return val
-    q, offset = grid.steps[i - 1]
+    q, offset = history.steps[i - 1]
     (q == 0 || q == 3) && return val
     h = t[i] - t[i - 1]
     θ = (tval - t[i]) / h
@@ -157,7 +165,7 @@ function add_correction!(val, id::SundialsInterpolation, tval, idxs, deriv::Val{
     scale = h^(4 - D) / 24
     for k in 4:q
         weight = scale * residual_weight(θ, k, deriv)
-        data = select_components(grid.coefficients[offset + k - 3], idxs)
+        data = select_components(history.coefficients[offset + k - 3], idxs)
         val = add_term(val, weight, data, inplace)
         scale *= h / (k + 1)
     end
@@ -174,7 +182,7 @@ function (id::SundialsInterpolation)(
     )
     base = base_interpolation(id)
     val = base(tvals, idxs, deriv, p, continuity)
-    id.t.active || return val
+    id.t.history === nothing && return val
     tvals isa Number && return add_correction!(val, id, tvals, idxs, deriv())
     for j in eachindex(tvals)
         val.u[j] = add_correction!(val.u[j], id, tvals[j], idxs, deriv())
@@ -187,7 +195,7 @@ function (id::SundialsInterpolation)(
     )
     base = base_interpolation(id)
     ret = base(out, tvals, idxs, deriv, p, continuity)
-    id.t.active || return ret
+    id.t.history === nothing && return ret
     if tvals isa Number
         add_correction!(out, id, tvals, idxs, deriv(), true)
     else

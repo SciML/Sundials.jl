@@ -56,9 +56,11 @@ Random.seed!(123)
 for u0 in (rand(100, 100), [1.0, 2.0])
     benchmark_dense(u0, "Adams", CVODE_Adams())
     # High-accuracy configuration and the native cubic default as a control.
-    benchmark_dense(u0, "ERK6d5", ARKODE(Sundials.Explicit(); order = 6, dense_order = 5))
+    quintic = ARKODE(Sundials.Explicit(); order = 6, dense_order = 5)
+    benchmark_dense(u0, "ERK6d5", quintic; dense = true)
     benchmark_dense(u0, "ERK6", ARKODE(Sundials.Explicit(); order = 6))
     if length(u0) > 100
+        benchmark_dense(u0, "noDenseERK6d5", quintic; dense = false)
         benchmark_dense(u0, "noDenseAdams", CVODE_Adams(); dense = false)
         benchmark_dense(u0, "noDenseERK6", ARKODE(Sundials.Explicit(); order = 6); dense = false)
         benchmark_dense(u0, "DP5", ARKODE(Sundials.Explicit(); etable = Sundials.DORMAND_PRINCE_7_4_5))

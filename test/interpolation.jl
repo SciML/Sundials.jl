@@ -170,7 +170,7 @@ end
         end
         # Compare with GetDky on the live step after a separate solve has
         # released all solver memory. Scale slope errors to state units.
-        sol = solve(prob, alg; opts...)
+        sol = solve(prob, alg; opts..., dense = true)
         @test successful_retcode(sol)
         @test sol.t == integ.sol.t
         @test all(samples) do (t, h, u, du)
@@ -178,16 +178,36 @@ end
                 abs(h) * maximum(abs, sol(t, Val{1}) - du) < 1.0e-12
         end
         saved = solve(prob, alg; opts..., saveat = 0.5)
-        @test typeof(sol) == typeof(saved)
-        @test length(sol.interp.t.coefficients) == ncoeffs
-        @test isempty(saved.interp.t.coefficients)
+        sparse = solve(prob, alg; opts..., dense = false)
+        @test typeof(sol) == typeof(saved) == typeof(sparse)
+        @test saved.interp.t.history === nothing
+        @test sparse.interp.t.history === nothing
+        @test isempty(sparse.interp.du)
+        @test sparse.t == sol.t && sparse.u == sol.u
+        mid = (sparse.t[end - 1] + sparse.t[end]) / 2
+        @test sparse(mid) ≈ (sparse.u[end - 1] + sparse.u[end]) / 2
         subset = solve(prob, alg; opts..., save_idxs = [2])
-        @test all(c -> length(c) == 1, subset.interp.t.coefficients)
         @test subset(5.123)[1] ≈ sol(5.123; idxs = 2)
         reinit!(integ)
-        @test isempty(integ.sol.interp.t.coefficients)
-        @test isempty(integ.sol.interp.t.steps)
+        if ncoeffs == 0
+            @test sol.interp.t.history === nothing
+            @test subset.interp.t.history === nothing
+            @test integ.sol.interp.t.history === nothing
+        else
+            @test length(sol.interp.t.history.coefficients) == ncoeffs
+            @test all(c -> length(c) == 1, subset.interp.t.history.coefficients)
+            @test isempty(integ.sol.interp.t.history.coefficients)
+            @test isempty(integ.sol.interp.t.history.steps)
+        end
     end
+
+    # Disabling dense output must skip the RHS calls needed by higher
+    # interpolation degrees, even when every accepted step is saved.
+    quintic = ARKODE(Sundials.Explicit(); order = 6, dense_order = 5)
+    cubic = solve(prob, erk6; dense = false)
+    linear = solve(prob, quintic; dense = false)
+    @test successful_retcode(cubic) && successful_retcode(linear)
+    @test linear.stats.nf == cubic.stats.nf
 end
 
 @testset "Quintic Hermite interpolation on unequal steps" begin
@@ -197,8 +217,8 @@ end
         du = 5 .* t .^ 4
         interp = Sundials.ode_interpolation(CVODE_Adams(), t, u, du, true, true)
         for x in t[2:end]
-            push!(interp.t.steps, (5, length(interp.t.coefficients)))
-            push!(interp.t.coefficients, 120 * x, 120.0)
+            push!(interp.t.history.steps, (5, length(interp.t.history.coefficients)))
+            push!(interp.t.history.coefficients, 120 * x, 120.0)
         end
         for x in (0.25, 1.5)
             @test interp(x, nothing, Val{0}, nothing) ≈ x^5
