@@ -3,6 +3,7 @@ using SciMLBase: NoInit, check_error!, derivative_discontinuity!, get_du
 using DAEProblemLibrary: prob_dae_resrob
 using DiffEqCallbacks
 using DiffEqBase
+using FixedSizeArrays: FixedSizeVector
 
 # Test DAE
 mutable struct precflags
@@ -194,6 +195,97 @@ sol = solve(prob, IDA(), initializealg = Sundials.BrownFullBasicInit())
 first_t = findfirst(isequal(0.5), sol.t)
 @test sol.u[first_t][2] ≈ -sol.u[first_t + 1][2]
 
+@testset "In-place IDA restart from a matrix or flat checkpoint" begin
+    start = [1.0 4.0; 3.0 7.0]
+    rate = [2.0 -1.0; 0.0 0.0]
+    function residual!(r, du, u, p, t)
+        r[1, 1] = du[1, 1] - 2
+        r[2, 1] = u[2, 1] - 3
+        r[1, 2] = du[1, 2] + 1
+        r[2, 2] = u[2, 2] - 7
+        return nothing
+    end
+    prob = DAEProblem(
+        residual!, copy(rate), start + 2rate, (0.0, 1.0);
+        differential_vars = Bool[1 1; 0 0]
+    )
+
+    @testset "checkpoint size = $(size(checkpoint))" for checkpoint in (copy(start), vec(copy(start)))
+        integ = init(
+            prob, IDA(); dense = false, saveat = [0.5, 1.0], abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        initial = copy(integ.u)
+        @test_throws DimensionMismatch reinit!(integ, [8.0, 9.0, 10.0]; t0 = 0.25)
+        @test integ.t == only(integ.sol.t) == 0.0
+        @test integ.u == only(integ.sol.u) == initial
+
+        original_checkpoint = copy(checkpoint)
+        reinit!(integ, checkpoint)
+        @test size(integ.u) == size(integ.uprev) == size(start)
+        @test integ.u == integ.uprev == only(integ.sol.u) == start
+        SciMLBase.derivative_discontinuity!(integ, true)
+        step!(integ, 0.5, true)
+        @test integ.t == 0.5
+        @test isapprox(integ.u, start + 0.5rate; atol = 1.0e-8, rtol = 0)
+        sol = solve!(integ)
+        @test successful_retcode(sol)
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test all(size(u) == size(start) && isapprox(u, start + t * rate; atol = 1.0e-8, rtol = 0) for (u, t) in zip(sol.u, sol.t))
+        @test isapprox(integ.u, start + rate; atol = 1.0e-8, rtol = 0)
+        @test checkpoint == original_checkpoint
+    end
+
+    oop = DAEProblem((du, u, p, t) -> du - rate, copy(rate), copy(start), prob.tspan)
+    integ = init(oop, IDA(); dense = false)
+    @test_throws DimensionMismatch reinit!(integ, vec(start .+ 1))
+    @test integ.u == only(integ.sol.u) == start
+end
+
+@testset "Out-of-place IDA restart keeps the live state" begin
+    residual(du, u, p, t) = [du[1] + u[1], u[2] - u[1]^2]
+    exact(t) = [exp(-t), exp(-2t)]
+
+    @testset "$state, $initializealg" for state in (Vector, FixedSizeVector),
+            (initializealg, z_guess) in ((DefaultInit(), 1.0), (BrownFullBasicInit(), 2.0))
+        prob = DAEProblem(
+            residual, state([-1.0, -2.0]), state(exact(0.0)), (0.0, 1.0);
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg, dense = false, saveat = [0.5, 1.0],
+            abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        owned = integ.u
+        previous = integ.uprev
+        guess = state([1.0, z_guess])
+        replacement = copy(guess)
+        for u0 in (guess, owned, replacement)
+            reinit!(integ, u0)
+            @test integ.u === owned
+            @test integ.uprev === previous
+            @test integ.uprev == u0
+            @test isapprox(integ.u, exact(0.0); atol = 1.0e-6, rtol = 0)
+            @test only(integ.sol.t) == 0.0
+            @test isapprox(only(integ.sol.u), exact(0.0); atol = 1.0e-6, rtol = 0)
+        end
+
+        @test_throws DimensionMismatch reinit!(integ, state([2.0]))
+        @test isapprox(integ.u, exact(0.0); atol = 1.0e-6, rtol = 0)
+        @test only(integ.sol.t) == 0.0
+        @test isapprox(only(integ.sol.u), exact(0.0); atol = 1.0e-6, rtol = 0)
+
+        step!(integ, 0.5, true)
+        @test integ.t == 0.5
+        @test isapprox(integ.u, exact(0.5); atol = 1.0e-6, rtol = 0)
+        sol = solve!(integ)
+        @test successful_retcode(sol)
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test all(isapprox(u, exact(t); atol = 1.0e-6, rtol = 0) for (u, t) in zip(sol.u, sol.t))
+        @test isapprox(integ.u, exact(1.0); atol = 1.0e-6, rtol = 0)
+        @test guess == replacement == [1.0, z_guess]
+    end
+end
+
 @testset "Consistent IDA restart save" begin
     function restart_residual!(res, du, u, p, t)
         res[1] = du[1] + u[1]
@@ -219,6 +311,35 @@ first_t = findfirst(isequal(0.5), sol.t)
         @test integ.u ≈ [1.0, 1.0]
         @test only(integ.sol.t) == 0.125
         @test integ.sol.u == saved
+    end
+end
+
+@testset "Out-of-place OverrideInit preserves the checkpoint" begin
+    residual(du, u, p, t) = [du[1] - 2.0, u[2] - 3.0]
+    initprob = SciMLBase.NonlinearProblem((u, p) -> u .- 1.0, [0.5, 0.5])
+    @testset "borrowed = $borrowed" for borrowed in (true, false)
+        checkpoint = [1.0, 3.0]
+        initdata = SciMLBase.OverrideInitData(
+            initprob, nothing, _ -> (borrowed ? checkpoint : copy(checkpoint)), nothing
+        )
+        f = SciMLBase.DAEFunction{false}(residual; initialization_data = initdata)
+        prob = DAEProblem(
+            f, [2.0, 0.0], [1.0, 3.0], (0.0, 1.0); differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); dense = false, saveat = [0.5, 1.0], abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        reinit!(integ, [5.0, 3.0]; reinit_callbacks = false)
+        @test checkpoint == [1.0, 3.0]
+        @test integ.u == [1.0, 3.0]
+        @test only(integ.sol.t) == 0.0
+        @test only(integ.sol.u) == [1.0, 3.0]
+
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test sol.t == [0.0, 0.5, 1.0]
+        @test all(isapprox(u, [1 + 2t, 3.0]; atol = 1.0e-6, rtol = 0) for (u, t) in zip(sol.u, sol.t))
+        @test checkpoint == [1.0, 3.0]
     end
 end
 
