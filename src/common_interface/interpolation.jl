@@ -122,7 +122,11 @@ select_components(a, idxs) = view(a, idxs)
 end
 
 @inline function add_term(val, weight, derivative, inplace)
-    if val isa StridedArray && derivative isa StridedArray
+    # The cubic's third derivative is constant, so its buffer can lack
+    # the dual part of the query time carried by higher-order terms.
+    if !inplace && promote_type(eltype(val), typeof(weight)) !== eltype(val)
+        return val .+ weight .* derivative
+    elseif val isa StridedArray && derivative isa StridedArray
         @inbounds @simd for j in eachindex(val, derivative)
             val[j] += weight * derivative[j]
         end

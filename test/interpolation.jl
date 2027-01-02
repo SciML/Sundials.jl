@@ -138,6 +138,17 @@ end
     end
 end
 
+@testset "Differentiating a native quintic" begin
+    rhs!(du, u, p, t) = (du .= 5t^4)
+    prob = ODEProblem(rhs!, [0.0], (0.0, 1.0))
+    alg = ARKODE(Sundials.Explicit(); order = 6, dense_order = 5)
+    sol = solve(prob, alg; dt = 0.25, dense = true)
+    t = 0.625
+    @test sol(t, Val{3}) ≈ [60t^2]
+    @test ForwardDiff.derivative(x -> sol(x, Val{3}), t) ≈ [120t]
+    @test ForwardDiff.derivative(x -> sol(x, Val{3}; idxs = [1]), t) ≈ [120t]
+end
+
 @testset "Native dense output after the solver advances" begin
     function oscillator!(du, u, p, t)
         du[1] = u[2]
