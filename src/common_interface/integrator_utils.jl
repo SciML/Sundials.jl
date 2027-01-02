@@ -1,11 +1,25 @@
 # Pass changes of `u` or of the right-hand side that were made between steps and flagged with
 # `derivative_discontinuity!` (or `u_modified!`) to the solver before it takes the next step
 function handle_pending_modifications!(integrator::AbstractSundialsIntegrator)
+    if failed_brown_initialization(integrator)
+        integrator.u_modified && !isempty(integrator.mem) || return false
+        tout = isempty(integrator.opts.tstops) ? integrator.t : next_stop_time(integrator)
+        initialize_brown_restart!(integrator, tout == integrator.t ? nothing : tout) || return false
+        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.Default)
+        if isempty(integrator.sol.t) && integrator.opts.save_start
+            uType = typeof(integrator.sol.prob.u0)
+            save_value!(integrator.sol.u, integrator.u, uType, integrator.opts.save_idxs)
+            push!(integrator.sol.t, integrator.t)
+            integrator.opts.dense && save_derivative!(integrator, uType)
+            record_discrete_start!(integrator)
+        end
+        return true
+    end
     if integrator.u_modified
         handle_callback_modifiers!(integrator)
         integrator.u_modified = false
     end
-    return nothing
+    return true
 end
 
 function handle_callbacks!(integrator)
@@ -134,6 +148,7 @@ function DiffEqBase.savevalues!(
     )::Tuple{Bool, Bool}
     saved, savedexactly = false, false
     !integrator.opts.save_on && return saved, savedexactly
+    failed_brown_initialization(integrator) && return saved, savedexactly
     uType = typeof(integrator.sol.prob.u0)
     if uType <: Number
         # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
@@ -277,8 +292,9 @@ modified, this function needs to be called in order to update the solver's
 internal datastructures to re-gain consistency.
 """
 function IDAReinit!(integrator::IDAIntegrator)
-    IDAReInit(integrator.mem, integrator.t, integrator.u_nvec, integrator.du_nvec)
-    return integrator.u_modified = false
+    flag = IDAReInit(integrator.mem, integrator.t, integrator.u_nvec, integrator.du_nvec)
+    integrator.u_modified = false
+    return flag
 end
 
 function handle_callback_modifiers!(integrator::IDAIntegrator, callback_initializealg = nothing)
@@ -480,7 +496,24 @@ function DiffEqBase.reinit!(
     end
 
     integrator.u_modified = false
-    handle_callback_modifiers!(integrator)
+    recovered_by_callback = false
+    if integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
+        tout = tspan[1] == tspan[2] ? nothing : tspan[2]
+        if !initialize_brown_restart!(integrator, tout)
+            retcode = integrator.sol.retcode
+            integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
+            recovered_by_callback = reinit_callbacks && initialize_callback_state!(integrator) &&
+                initialize_brown_restart!(integrator, tout)
+            if !recovered_by_callback
+                integrator.u_modified = false
+                integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
+                return nothing
+            end
+            integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, retcode)
+        end
+    else
+        handle_callback_modifiers!(integrator)
+    end
 
     if erase_sol
         if integrator.opts.save_start
@@ -520,7 +553,10 @@ function DiffEqBase.reinit!(
     elseif integrator.opts.save_start
         record_discrete_start!(integrator)
     end
-    if reinit_callbacks
+    if recovered_by_callback
+        # The first restart save already contains the callback's recovered state.
+        save_callback_initialization!(integrator, !(erase_sol && integrator.opts.save_start), initialize_save)
+    elseif reinit_callbacks
         initialize_callbacks!(integrator, initialize_save)
     end
 

@@ -18,8 +18,27 @@ function SciMLBase.initialize_dae!(
     if integrator.u_modified
         IDAReinit!(integrator)
     end
+    initialize_brown!(integrator, initializealg)
+    return if integrator.t == first(integrator.sol.prob.tspan) && integrator.flag < 0
+        integrator.sol = SciMLBase.solution_new_retcode(
+            integrator.sol,
+            ReturnCode.InitialFailure
+        )
+    end
+end
+
+function initialize_brown_restart!(integrator::IDAIntegrator, tout)
+    # IDA can only return consistent initial conditions before its first solve.
+    integrator.flag = IDAReinit!(integrator)
+    if integrator.flag >= 0
+        initialize_brown!(integrator, integrator.initializealg, tout)
+    end
+    return integrator.flag >= 0
+end
+
+function initialize_brown!(integrator::IDAIntegrator, initializealg::BrownFullBasicInit, tout = nothing)
+    integrator.userfun.p = integrator.p
     integrator.f(integrator.tmp, integrator.du, integrator.u, integrator.p, integrator.t)
-    tstart, tend = integrator.sol.prob.tspan
     # Use abstol from algorithm parameter (defaults to 1e-10)
     if any(abs.(integrator.tmp) .>= initializealg.abstol)
         if integrator.sol.prob.differential_vars === nothing
@@ -30,22 +49,22 @@ function SciMLBase.initialize_dae!(
         # Use preallocated NVector for differential_vars
         if integrator.diff_vars_nvec !== nothing
             integrator.flag = IDASetId(integrator.mem, integrator.diff_vars_nvec)
+            integrator.flag < 0 && return nothing
         else
             error("differential_vars NVector not preallocated but needed for IDASetId")
         end
-        dt = integrator.dt == tstart ? tend : integrator.dt
-        integrator.flag = IDACalcIC(integrator.mem, init_type, dt)
+        if tout === nothing
+            tstart, tend = integrator.sol.prob.tspan
+            tout = integrator.dt == tstart ? tend : integrator.dt
+        end
+        integrator.flag = IDACalcIC(integrator.mem, init_type, tout)
+        integrator.flag < 0 && return nothing
 
         # Reflect consistent initial conditions back into the integrator's
         # shadow copy. N.B.: ({du, u}_nvec are aliased to {du, u}).
-        IDAGetConsistentIC(integrator.mem, integrator.u_nvec, integrator.du_nvec)
+        integrator.flag = IDAGetConsistentIC(integrator.mem, integrator.u_nvec, integrator.du_nvec)
     end
-    return if integrator.t == tstart && integrator.flag < 0
-        integrator.sol = SciMLBase.solution_new_retcode(
-            integrator.sol,
-            ReturnCode.InitialFailure
-        )
-    end
+    return nothing
 end
 
 function SciMLBase.initialize_dae!(
