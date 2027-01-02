@@ -513,26 +513,29 @@ function SciMLBase.__init(
             clock_prob = SciMLBase.remake(prob; tspan)
         end
     end
+    # Keep the queues on a single clock. A callback can terminate at a
+    # requested stop before a matching save rounded to a later time.
+    schedule_type = eltype(clock_prob.tspan)
+    tstops_internal, saveat_internal, scheduled = tstop_saveat_disc_handling(
+        tstops, d_discontinuities, saveat, tdir, tspan, schedule_type
+    )
     sol = SciMLBase.build_solution(
         clock_prob,
         alg,
         ts,
         ures;
         dense = dense,
-        interp = SciMLBase.BasicInterpolation(ts, ures, dures, dense),
+        interp = ode_interpolation(
+            alg, ts, ures, dures, dense,
+            save_everystep && !scheduled && isempty(callbacks_internal)
+        ),
         timeseries_errors = timeseries_errors,
         stats = SciMLBase.DEStats(0),
         calculate_error = false
     )
-    # Keep the queues on a single clock. A callback can terminate at a
-    # requested stop before a matching save rounded to a later time.
-    schedule_type = eltype(clock_prob.tspan)
     if clock_prob !== prob
         @reset sol.prob = prob
     end
-    tstops_internal, saveat_internal = tstop_saveat_disc_handling(
-        tstops, d_discontinuities, saveat, tdir, tspan, schedule_type
-    )
     opts = DEOptions(
         saveat_internal,
         tstops_internal,
@@ -673,8 +676,7 @@ function SciMLBase.__init(
 
     tdir = sign(tspan[2] - tspan[1])
 
-    tstops_internal,
-        saveat_internal = tstop_saveat_disc_handling(
+    tstops_internal, saveat_internal, scheduled = tstop_saveat_disc_handling(
         tstops, d_discontinuities, saveat, tdir,
         tspan, tType
     )
@@ -1127,7 +1129,10 @@ function SciMLBase.__init(
         ts,
         ures;
         dense = dense,
-        interp = SciMLBase.BasicInterpolation(ts, ures, dures, dense),
+        interp = ode_interpolation(
+            alg, ts, ures, dures, dense,
+            is_explicit && save_everystep && !scheduled && isempty(callbacks_internal)
+        ),
         timeseries_errors = timeseries_errors,
         stats = SciMLBase.DEStats(0),
         calculate_error = false
@@ -1205,11 +1210,10 @@ function tstop_saveat_disc_handling(tstops, d_discontinuities, saveat, tdir, tsp
     tdir_t0 = tdir * t0
     tdir_tf = tdir * tf
 
-    for t in tstops
-        tdir_t = tdir * t
-        tdir_t0 < tdir_t ≤ tdir_tf && push!(tstops_internal, tdir_t)
-    end
-    for t in d_discontinuities
+    # Checking isempty separately can consume a one-pass iterator.
+    scheduled = false
+    for t in Iterators.flatten((tstops, d_discontinuities))
+        scheduled = true
         tdir_t = tdir * t
         tdir_t0 < tdir_t ≤ tdir_tf && push!(tstops_internal, tdir_t)
     end
@@ -1219,11 +1223,12 @@ function tstop_saveat_disc_handling(tstops, d_discontinuities, saveat, tdir, tsp
         saveat = (t0:(tdir * abs(saveat)):tf)[2:end]
     end
     for t in saveat
+        scheduled = true
         tdir_t = tdir * t
         tdir_t0 < tdir_t ≤ tdir_tf && push!(saveat_internal, tdir_t)
     end
 
-    return tstops_internal, saveat_internal
+    return tstops_internal, saveat_internal, scheduled
 end
 
 ## Solve for DAEs uses IDA

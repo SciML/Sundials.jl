@@ -12,6 +12,24 @@ IDA
 KINSOL
 ```
 
+## Dense output
+
+With `dense = true`, CVODE Adams with `max_order > 4` and explicit ARKODE with
+`order > 4`, `dense_order > 3` and a built-in default table preserve native
+interpolation for `sol(t)` after the solve. This requires saving every step
+without `saveat`, callbacks, explicit stops or declared discontinuities.
+Other dense solutions use cubic Hermite interpolation between saved points.
+
+An interval of degree `q > 3` stores `q - 3` additional derivative arrays
+alongside the endpoint values and slopes. With `save_idxs`, each array holds
+only the selected components. Explicit ARKODE defaults to cubic interpolation.
+For ERK6, requesting `dense_order = 5` also costs additional right-hand side
+evaluations during the solve.
+
+With `dense = false`, the solution retains no slopes or dense coefficients.
+It interpolates linearly between saved states. The live solver can still
+interpolate to produce the requested `saveat` values.
+
 ## Discrete parameter history
 
 ```@docs

@@ -6,6 +6,7 @@ using DiffEqBase: DiffEqBase, get_tstops, get_tstops_array, initialize!, isinpla
     DEVerbosity
 using SciMLLogging: SciMLLogging, Standard, @SciMLMessage
 using SciMLBase: SciMLBase
+using RecursiveArrayTools: DiffEqArray
 using SciMLOperators: AbstractSciMLOperator, update_coefficients!
 
 # The SciML common interface that Sundials reexports (see the second `export` below), so
@@ -141,6 +142,7 @@ include("common_interface/function_types.jl")
 include("common_interface/verbosity.jl")
 include("common_interface/algorithms.jl")
 include("common_interface/integrator_types.jl")
+include("common_interface/interpolation.jl")
 include("common_interface/integrator_utils.jl")
 include("common_interface/initialize.jl")
 include("common_interface/solve.jl")

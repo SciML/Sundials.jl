@@ -1,5 +1,5 @@
 using SciMLTesting, Sundials, Test
-using JET
+using JET, AllocCheck
 
 # The SciML common interface Sundials deliberately reexports so that `using Sundials`
 # is enough to build and solve a problem. Owned and documented upstream; kept in sync
@@ -64,4 +64,23 @@ end
         ctx = Sundials.ContextHandle()
         JET.@test_opt target_modules = (Sundials,) Sundials.with_interpolation_nvector(_ -> nothing, out, ctx)
     end
+end
+
+@testset "In-place quintic correction" begin
+    t = [0.0, 0.75, 2.0]
+    u = [[x^5] for x in t]
+    du = [[5x^4] for x in t]
+    id = Sundials.ode_interpolation(CVODE_Adams(), t, u, du, true, true)
+    push!(id.t.history.steps, (5, 0))
+    push!(id.t.history.coefficients, [90.0], [120.0])
+    out = zeros(1)
+    JET.@test_opt target_modules = (Sundials,) Sundials.add_correction!(
+        out, id, 0.25, nothing, Val(0), true
+    )
+    @test isempty(
+        AllocCheck.check_allocs(
+            Sundials.add_correction!,
+            (typeof(out), typeof(id), Float64, Nothing, Val{0}, Bool)
+        )
+    )
 end
