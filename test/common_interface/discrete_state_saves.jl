@@ -293,6 +293,32 @@ end
     @test integ.t == 0.5
 end
 
+@testset "Dynamic stops that round behind the current time are rejected" for alg in (CVODE_BDF(), CVODE_Adams()), direction in (-1, 1)
+    rhs! = (du, u, p, t) -> (du[1] = 0.0; nothing)
+    f = ODEFunction{true, SciMLBase.FullSpecialize}(rhs!)
+    tspan = direction > 0 ? (0.0f0, 1.0f0) : (1.0f0, 0.0f0)
+    prob = ODEProblem(f, [1.0], tspan)
+    integ = init(prob, alg; dense = false, advance_to_tstop = false)
+    key = integ.tdir * integ.t
+    rounds_behind = false
+    for _ in 1:10
+        step!(integ)
+        key = integ.tdir * integ.t
+        rounds_behind = eltype(integ.opts.tstops)(nextfloat(key)) < key
+        rounds_behind && break
+    end
+    @test rounds_behind
+
+    request = integ.tdir * nextfloat(key)
+    stop_count = length(integ.opts.tstops)
+    first_stop = first(integ.opts.tstops)
+    @test_throws ErrorException SciMLBase.add_tstop!(integ, request)
+    @test length(integ.opts.tstops) == stop_count
+    @test first(integ.opts.tstops) == first_stop
+    step!(integ)
+    @test integ.tdir * integ.t > key
+end
+
 @testset "A native clock reaches an adjacent endpoint" for alg in (CVODE_BDF(), CVODE_Adams()), dt in (nothing, 0.125f0)
     rhs! = (du, u, p, t) -> (du[1] = 0.0; nothing)
     F = ODEFunction{true, SciMLBase.FullSpecialize}
