@@ -286,6 +286,7 @@ mutable struct IDAIntegrator{
     u_modified::Bool
     tmp::uType
     uprev::uType
+    uprev_buffer::uType
     flag::Cint
     iter::Int
     just_hit_tstop::Bool
@@ -294,6 +295,7 @@ mutable struct IDAIntegrator{
     callback_cache::CallbackCacheType
     last_event_error::Float64
     u_nvec::NVector
+    u_nvec_owner::uType
     du_nvec::NVector
     diff_vars_nvec::Union{NVector, Nothing}  # Preallocated NVector for differential_vars
     initializealg::IA

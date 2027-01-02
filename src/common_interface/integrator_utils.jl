@@ -437,10 +437,23 @@ function DiffEqBase.reinit!(
     tType = typeof(integrator.t)
     tspan = (tType(t0), tType(tf))
     clock_span = restart_clock_span(integrator, tspan)
+    inplace = isinplace(integrator.sol.prob)
+    ida_array_restart = integrator isa IDAIntegrator && u0 isa AbstractArray
+    # An out-of-place initializer can replace the native-backed state with borrowed storage.
+    copy_ida_state = ida_array_restart && integrator.u === integrator.u_nvec_owner
+    if ida_array_restart && inplace
+        length(u0) == length(integrator.u) ||
+            throw(DimensionMismatch(lazy"IDA restart state has length $(length(u0)), expected $(length(integrator.u))."))
+    elseif copy_ida_state && size(u0) != size(integrator.u)
+        throw(DimensionMismatch(lazy"IDA restart state has size $(size(u0)), expected $(size(integrator.u))."))
+    end
     if erase_sol
         integrator.sol = fresh_discrete_solution(integrator, clock_span)
     end
-    if isinplace(integrator.sol.prob)
+    if copy_ida_state
+        integrator.uprev = integrator.uprev_buffer
+    end
+    if copy_ida_state || inplace
         copyto!(integrator.u, u0)
         copyto!(integrator.uprev, integrator.u)
     else
