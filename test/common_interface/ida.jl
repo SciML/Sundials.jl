@@ -1,5 +1,5 @@
 using Sundials, Test
-using SciMLBase: NoInit
+using SciMLBase: NoInit, check_error!, derivative_discontinuity!, get_du
 using DAEProblemLibrary: prob_dae_resrob
 using DiffEqCallbacks
 using DiffEqBase
@@ -363,5 +363,390 @@ end
         @test isempty(integ.sol.u)
         @test isempty(integ.sol.t)
         @test endpoint == saved_endpoint
+    end
+end
+
+@testset "Consistent IDA restart after stepping" begin
+    function exact_state(t)
+        x = 0.4 + 0.9 * exp(-1.7 * t) + 0.2 * sin(2.3 * t)
+        return [x, x^2 + 0.25 * cos(2 * t)]
+    end
+    function residual!(res, du, u, p, t)
+        x, z = u
+        res[1] = du[1] + 1.7 * (x - 0.4 - 0.2 * sin(2.3 * t)) - 0.46 * cos(2.3 * t)
+        res[2] = z - x^2 - 0.25 * cos(2 * t)
+        return nothing
+    end
+    prob = DAEProblem(
+        residual!, [-1.07, 0.0], exact_state(0.0), (0.0, 1.0);
+        differential_vars = [true, false]
+    )
+    step_time, tf = 0.47, 1.35
+    @testset "save_idxs = $save_idxs, t0 = $t0" for save_idxs in (nothing, [2, 1], 2), t0 in (step_time, last(prob.tspan))
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), save_idxs,
+            dense = false, save_start = true, abstol = 1.0e-11, reltol = 1.0e-9
+        )
+        step!(integ, step_time, true)
+        @test integ.t == step_time
+        guess = t0 == step_time ? copy(integ.u) : exact_state(t0)
+        guess[2] += 0.75
+        reinit!(integ, guess; t0, tf, reinit_callbacks = false)
+        @test integ.t == t0
+        @test only(integ.sol.t) == t0
+        @test abs(integ.u[2] - integ.u[1]^2 - 0.25 * cos(2 * t0)) <= 2.0e-6
+        @test isapprox(integ.u, exact_state(t0); atol = 2.0e-6, rtol = 0)
+        expected = save_idxs === nothing ? exact_state(t0) : exact_state(t0)[save_idxs]
+        @test isapprox(only(integ.sol.u), expected; atol = 2.0e-6, rtol = 0)
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == tf
+        @test isapprox(integ.u, exact_state(tf); atol = 2.0e-6, rtol = 0)
+    end
+end
+
+@testset "IDA restart callback recovery" begin
+    function residual!(r, du, u, active, t)
+        r[1] = du[1] + u[1]
+        r[2] = active[] ? u[2] - 1 : 1
+        return nothing
+    end
+
+    @testset "$repair, stepped=$stepped, save_start=$save_start, initialize_save=$initialize_save" for stepped in (false, true),
+            (repair, save_start, initialize_save) in (
+                (:consistent, true, true), (:reproject, true, true),
+                (:reproject, false, true), (:reproject, false, false),
+                (:impossible, true, true), (:unmodified, true, true), (:disabled, true, true),
+                (:success, true, true),
+            )
+        active, calls = Ref(true), Ref(0)
+        saves_seen = Ref(0)
+        function initialize_callback(c, u, t, integ)
+            calls[] += 1
+            if calls[] > 1
+                saves_seen[] = length(integ.sol.u)
+                if repair === :success
+                    u[1] = 2.0
+                elseif repair in (:consistent, :reproject, :disabled)
+                    integ.p[] = true
+                end
+                get_du(integ)[1] = -u[1]
+            end
+            return derivative_discontinuity!(integ, calls[] > 1 && repair !== :unmodified)
+        end
+        callback = DiscreteCallback(
+            (u, t, integ) -> false, identity;
+            initialize = initialize_callback, save_positions = (false, true)
+        )
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, 1.0], (0.0, 1.0), active;
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), callback, dense = false,
+            save_start, save_everystep = false, abstol = 1.0e-10, reltol = 1.0e-8
+        )
+        stepped && step!(integ, 0.2, true)
+        t0 = repair === :success ? 0.4 : 1.0
+        tf = t0 + 0.75
+        active[] = repair === :success
+        z = repair === :reproject ? 2.0 : 1.0
+        reinit!(integ, [1.0, z]; t0, tf, reinit_callbacks = repair !== :disabled, initialize_save)
+        @test calls[] == (repair === :disabled ? 1 : 2)
+        @test saves_seen[] == (repair === :success ? 1 : 0)
+
+        if repair in (:impossible, :unmodified, :disabled)
+            @test integ.sol.retcode == ReturnCode.InitialFailure
+            @test isempty(integ.sol.t) && isempty(integ.sol.u)
+            step!(integ)
+            @test solve!(integ).retcode == ReturnCode.InitialFailure
+            @test integ.t == t0 && isempty(integ.sol.t)
+            active[] = true
+            reinit!(integ, [1.0, 1.0]; t0, tf, reinit_callbacks = false)
+            @test calls[] == (repair === :disabled ? 1 : 2)
+        elseif repair === :success
+            @test integ.sol.t == [t0, t0]
+            @test integ.sol.u ≈ [[1.0, 1.0], [2.0, 1.0]]
+        else
+            saved = save_start || initialize_save
+            @test integ.sol.t == (saved ? [t0] : Float64[])
+            if saved
+                @test only(integ.sol.u) ≈ [1.0, 1.0]
+            else
+                @test isempty(integ.sol.u)
+            end
+        end
+
+        x0 = repair === :success ? 2.0 : 1.0
+        @test integ.sol.retcode == ReturnCode.Default
+        @test integ.u ≈ [x0, 1.0] atol = 1.0e-8
+        @test get_du(integ)[1] ≈ -x0 atol = 1.0e-8
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == tf
+        @test last(sol.u) ≈ [x0 * exp(-(tf - t0)), 1.0] atol = 1.0e-7
+    end
+end
+
+@testset "IDA restart uses current parameters" begin
+    function residual!(r, du, u, p, t)
+        r[1] = du[1] + p[1] * u[1]
+        r[2] = u[2] - p[1]
+        return nothing
+    end
+    @testset "replace=$replace" for replace in (false, true)
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, 1.0], (0.0, 1.0), [1.0];
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), dense = false,
+            abstol = 1.0e-9, reltol = 1.0e-7
+        )
+        t0, tf = 0.4, 0.75
+        step!(integ, t0, true)
+        if replace
+            integ.p = [1.1]
+        else
+            integ.p[1] = 1.1
+        end
+        reinit!(integ, [integ.u[1], 1.1]; t0, tf, reinit_callbacks = false)
+        @test integ.u ≈ [exp(-t0), 1.1] atol = 2.0e-6
+        @test get_du(integ)[1] ≈ -1.1 * exp(-t0) atol = 2.0e-6
+        @test only(integ.sol.u) == integ.u
+        sol = solve!(integ)
+        @test sol.retcode == ReturnCode.Success
+        @test last(sol.t) == tf
+        @test last(sol.u) ≈ [exp(-t0 - 1.1 * (tf - t0)), 1.1] atol = 2.0e-6
+    end
+end
+
+@testset "Caller repair of failed Brown initialization" begin
+    function residual!(r, du, u, active, t)
+        r[1] = du[1] + u[1]
+        r[2] = active[] ? u[2] - 1 : 1
+        return nothing
+    end
+
+    @testset "$mode, step=$by_step, reverse=$reverse" for by_step in (false, true),
+            (mode, reverse) in ((:fresh, false), (:unstepped, false), (:stepped, false), (:stepped, true))
+        active = Ref(mode !== :fresh)
+        t0 = mode === :fresh ? 0.0 : 1.0
+        tf = t0 + (reverse ? -0.35 : 0.35)
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, active[] ? 1.0 : 2.0],
+            mode === :fresh ? (t0, tf) : (0.0, 1.0), active;
+            differential_vars = [true, false]
+        )
+        integ = init(
+            prob, IDA(); initializealg = BrownFullBasicInit(), dense = false,
+            abstol = 1.0e-10, reltol = 1.0e-8, advance_to_tstop = by_step
+        )
+        if mode !== :fresh
+            mode === :stepped && step!(integ, 0.2, true)
+            active[] = false
+            reinit!(
+                integ, [1.0, 2.0]; t0, tf, reinit_callbacks = false,
+                tstops = ((t0 + tf) / 2,)
+            )
+        end
+        @test check_error!(integ) == ReturnCode.InitialFailure
+        @test isempty(integ.sol.t) && isempty(integ.sol.u)
+        integ(t0)
+        @test check_error!(integ) == ReturnCode.InitialFailure
+        integ(similar(integ.u), t0)
+        @test check_error!(integ) == ReturnCode.InitialFailure
+        step!(integ)
+        @test integ.t == t0
+        @test integ.sol.retcode == ReturnCode.InitialFailure
+
+        active[] = true
+        derivative_discontinuity!(integ, true)
+        if by_step
+            step!(integ, tf - t0, true)
+        else
+            solve!(integ)
+        end
+        @test successful_retcode(integ.sol)
+        @test integ.t == tf
+        @test integ.u ≈ [exp(t0 - tf), 1.0] atol = 2.0e-6
+        @test first(integ.sol.t) == t0
+        @test first(integ.sol.u) ≈ [1.0, 1.0] atol = 1.0e-8
+    end
+end
+
+@testset "Finalization after failed Brown restart" begin
+    function residual!(r, du, u, active, t)
+        r[1] = du[1] + u[1]
+        r[2] = active[] ? u[2] - 1 : 1
+        return nothing
+    end
+
+    @testset "$start, reinit_callbacks=$enabled, early_free=$early_free" for (start, enabled, early_free) in (
+            (:solved, true, false), (:solved, false, false),
+            (:unstepped, true, false), (:unstepped, false, true),
+            (:solved, true, true), (:fresh_failure, true, false),
+        )
+        initialized, finalized = Ref(0), Float64[]
+        function initialize_callback(c, u, t, integ)
+            initialized[] += 1
+            return derivative_discontinuity!(integ, false)
+        end
+        function finalize_callback(c, u, t, integ)
+            push!(finalized, t)
+            if integ.sol.retcode == ReturnCode.InitialFailure
+                savevalues!(integ, true)
+            end
+            return nothing
+        end
+        callback = DiscreteCallback(
+            (u, t, integ) -> false, identity;
+            initialize = initialize_callback, finalize = finalize_callback
+        )
+        active = Ref(start !== :fresh_failure)
+        prob = DAEProblem(
+            residual!, [-1.0, 0.0], [1.0, 1.0], (0.0, 1.0), active;
+            differential_vars = [true, false]
+        )
+        if start === :fresh_failure
+            sol = solve(prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false)
+            @test sol.retcode == ReturnCode.InitialFailure
+            @test initialized[] == 1
+            @test finalized == [0.0]
+            @test isempty(sol.t) && isempty(sol.u)
+            continue
+        end
+
+        integ = init(prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false)
+        before = Float64[]
+        if start === :solved
+            @test successful_retcode(solve!(integ))
+            push!(before, 1.0)
+        end
+        active[] = false
+        reinit!(integ, [1.0, 2.0]; t0 = 0.4, tf = 0.75, reinit_callbacks = enabled)
+        @test initialized[] == (enabled ? 2 : 1)
+        @test finalized == before
+        expected = start === :solved && !enabled ? before : [before; 0.4]
+        derivative_discontinuity!(integ, true)
+        sol = solve!(integ; early_free)
+        @test sol.retcode == ReturnCode.InitialFailure
+        @test integ.t == 0.4
+        @test isempty(sol.t) && isempty(sol.u)
+        @test !integ.derivative_discontinuity
+        @test isempty(integ.mem) == early_free
+        @test initialized[] == (enabled ? 2 : 1)
+        @test finalized == expected
+        @test solve!(integ).retcode == ReturnCode.InitialFailure
+        @test initialized[] == (enabled ? 2 : 1)
+        @test finalized == expected
+        @test isempty(integ.sol.u)
+    end
+end
+
+@testset "Brown restart keeps callback resources until solve! ends" begin
+    function residual!(r, du, u, active, t)
+        r[1] = du[1] + u[1]
+        r[2] = active[] ? u[2] - 1 : 1
+        return nothing
+    end
+    @testset "$start, $restart, reinit_callbacks=$enabled" for start in (:unstepped, :stepped, :solved),
+            (restart, enabled) in ((:consistent, false), (:consistent, true), (:repair, true), (:failure, false), (:failure, true))
+        mktempdir() do dir
+            path = joinpath(dir, "lifecycle")
+            stream = Ref{IOStream}()
+            initialized, finalized = Float64[], Float64[]
+            function initialize_callback(c, u, t, integ)
+                push!(initialized, t)
+                if !isassigned(stream)
+                    stream[] = open(path, "a")
+                else
+                    @test isopen(stream[])
+                    restart === :repair && (integ.p[] = true)
+                    get_du(integ)[1] = -u[1]
+                end
+                println(stream[], "init ", t)
+                flush(stream[])
+                return derivative_discontinuity!(integ, length(initialized) == 2)
+            end
+            function finalize_callback(c, u, t, integ)
+                push!(finalized, t)
+                println(stream[], "end ", t)
+                flush(stream[])
+                close(stream[])
+                return nothing
+            end
+            callback = DiscreteCallback(
+                (u, t, integ) -> false, identity;
+                initialize = initialize_callback, finalize = finalize_callback
+            )
+            t0, tf = 0.4, 0.75
+            initial_time = start === :unstepped && !enabled ? t0 : 0.0
+            original_end = start === :solved ? t0 : 1.0
+            x0 = start === :unstepped ? 1.0 : exp(t0)
+            active = Ref(true)
+            prob = DAEProblem(
+                residual!, [-x0, 0.0], [x0, 1.0], (initial_time, original_end), active;
+                differential_vars = [true, false]
+            )
+            integ = init(
+                prob, IDA(); callback, initializealg = BrownFullBasicInit(), dense = false,
+                abstol = 1.0e-10, reltol = 1.0e-8
+            )
+            try
+                @test initialized == [initial_time]
+                @test isempty(finalized)
+                records = ["init $initial_time"]
+                before = Float64[]
+                have_resource = start !== :solved || enabled || restart !== :failure
+                if start === :solved
+                    @test successful_retcode(solve!(integ))
+                    @test !isopen(stream[])
+                    push!(before, t0)
+                    push!(records, "end $t0")
+                    have_resource && (stream[] = open(path, "a"))
+                elseif start === :stepped
+                    step!(integ, t0, true)
+                    @test integ.t == t0
+                end
+                @test finalized == before
+                @test readlines(path) == records
+                @test isopen(stream[]) == have_resource
+
+                active[] = restart === :consistent
+                reinit!(integ, [1.0, 1.0]; t0, tf, reinit_callbacks = enabled)
+                expected_initializations = enabled ? [initial_time, t0] : [initial_time]
+                enabled && push!(records, "init $t0")
+                @test initialized == expected_initializations
+                @test finalized == before
+                @test readlines(path) == records
+                @test isopen(stream[]) == have_resource
+
+                sol = solve!(integ)
+                if restart === :failure
+                    @test sol.retcode == ReturnCode.InitialFailure
+                    @test integ.t == t0
+                    @test isempty(sol.t) && isempty(sol.u)
+                else
+                    @test sol.retcode == ReturnCode.Success
+                    @test integ.t == tf
+                    @test integ.u ≈ [exp(t0 - tf), 1.0] atol = 2.0e-6
+                end
+                final_time = restart === :failure ? t0 : tf
+                if have_resource
+                    push!(before, final_time)
+                    push!(records, "end $final_time")
+                end
+                @test finalized == before
+                @test (readlines(path), isopen(stream[])) == (records, false)
+                if restart === :failure
+                    @test solve!(integ).retcode == ReturnCode.InitialFailure
+                    @test finalized == before
+                    @test readlines(path) == records
+                end
+            finally
+                isassigned(stream) && isopen(stream[]) && close(stream[])
+            end
+        end
     end
 end

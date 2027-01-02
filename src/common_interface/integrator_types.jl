@@ -299,6 +299,7 @@ mutable struct IDAIntegrator{
     du_nvec::NVector
     diff_vars_nvec::Union{NVector, Nothing}  # Preallocated NVector for differential_vars
     initializealg::IA
+    callbacks_pending_finalization::Bool
     ctx_handle::ContextHandle
 end
 
@@ -311,9 +312,7 @@ function (integrator::IDAIntegrator)(
         return SciMLBase.symbolic_interpolation(integrator, t, idxs, deriv)
     end
     out = similar(integrator.u)
-    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
-        @checkflag IDAGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
-    end
+    interpolate_ida!(out, integrator, t, T)
     return idxs === nothing ? out : out[idxs]
 end
 
@@ -323,10 +322,17 @@ function (integrator::IDAIntegrator)(
         deriv::Type{Val{T}} = Val{0};
         idxs = nothing
     ) where {T}
-    integrator.flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
-        @checkflag IDAGetDky(integrator.mem, t, Cint(T), nv) false integrator.opts.verbose
-    end
+    interpolate_ida!(out, integrator, t, T)
     return idxs === nothing ? out : @view out[idxs]
+end
+
+function interpolate_ida!(out, integrator::IDAIntegrator, t, order)
+    flag = with_interpolation_nvector(vec(out), integrator.ctx_handle) do nv
+        @checkflag IDAGetDky(integrator.mem, t, Cint(order), nv) false integrator.opts.verbose
+    end
+    # A live read cannot clear a failed Brown initialization.
+    failed_brown_initialization(integrator) || (integrator.flag = flag)
+    return nothing
 end
 function (integrator::IDAIntegrator)(
         out::SubArray,
@@ -340,7 +346,14 @@ end
 ###  Error check (retcode)
 
 function DiffEqBase.check_error(integrator::AbstractSundialsIntegrator)
+    failed_brown_initialization(integrator) && return ReturnCode.InitialFailure
     return interpret_sundials_retcode(integrator.flag)
+end
+
+failed_brown_initialization(::AbstractSundialsIntegrator) = false
+function failed_brown_initialization(integrator::IDAIntegrator)
+    return integrator.initializealg isa BrownFullBasicInit &&
+        integrator.flag < 0 && integrator.sol.retcode == ReturnCode.InitialFailure
 end
 
 SciMLBase.postamble!(integrator::AbstractSundialsIntegrator) = nothing
@@ -349,14 +362,14 @@ SciMLBase.postamble!(integrator::AbstractSundialsIntegrator) = nothing
 
 ### Iterator interface
 
-# CVODE stores signed priorities, like solve!, and can reach a stop one ulp away.
+# IDA and CVODE store signed stop priorities. CVODE can reach a stop one ulp away.
 next_stop_time(i::AbstractSundialsIntegrator) = first(i.opts.tstops)
-next_stop_time(i::CVODEIntegrator) = i.tdir * first(i.opts.tstops)
+next_stop_time(i::Union{CVODEIntegrator, IDAIntegrator}) = i.tdir * first(i.opts.tstops)
 before_next_stop(i::AbstractSundialsIntegrator) = i.tdir * (i.t - next_stop_time(i)) < -1.0e6eps()
 before_next_stop(i::CVODEIntegrator) = i.tdir * i.t < first(i.opts.tstops)
 
 @inline function DiffEqBase.step!(integrator::AbstractSundialsIntegrator)
-    handle_pending_modifications!(integrator)
+    handle_pending_modifications!(integrator) || return nothing
     if integrator.opts.advance_to_tstop
         # The call to first is an overload of Base.first implemented in DataStructures
         while !isempty(integrator.opts.tstops) && before_next_stop(integrator)

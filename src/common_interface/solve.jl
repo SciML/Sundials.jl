@@ -20,7 +20,7 @@ function SciMLBase.__solve(
         recompile_flag,
     }
     integrator = SciMLBase.__init(prob, alg, timeseries, ts, ks; kwargs...)
-    if integrator.sol.retcode == ReturnCode.Default
+    if integrator.sol.retcode == ReturnCode.Default || failed_brown_initialization(integrator)
         solve!(integrator; early_free = true, calculate_error = calculate_error)
     end
     return integrator.sol
@@ -1608,6 +1608,7 @@ function SciMLBase.__init(
         dutmp,
         diff_vars_nvec,
         initializealg,
+        false,
         ctx_handle
     )
 
@@ -1616,6 +1617,15 @@ function SciMLBase.__init(
 
     SciMLBase.initialize_dae!(integrator, initializealg)
     integrator.u_modified && IDAReinit!(integrator)
+
+    if failed_brown_initialization(integrator)
+        empty!(ts)
+        integrator.u_modified = initialize_callback_state!(integrator)
+        if handle_pending_modifications!(integrator)
+            save_callback_initialization!(integrator, !save_start, true)
+        end
+        return integrator
+    end
 
     if save_start
         save_value!(ures, integrator.u, uType, save_idxs)
@@ -1867,6 +1877,7 @@ function DiffEqBase.solve!(
         integrator::AbstractSundialsIntegrator; early_free = false,
         calculate_error = false
     )
+    isempty(integrator.mem) && return integrator.sol
     uType = typeof(integrator.sol.prob.u0)
     if uType <: Number
         # A scalar state may save a scalar or a collection (`save_idxs = [1]`);
@@ -1875,8 +1886,8 @@ function DiffEqBase.solve!(
         uType = eltype(integrator.sol.u)
     end
     iters = Ref(Clong(-1))
-    handle_pending_modifications!(integrator)
-    while !isempty(integrator.opts.tstops)
+    can_advance = handle_pending_modifications!(integrator)
+    while can_advance && !isempty(integrator.opts.tstops)
         # The call to first is an overload of Base.first implemented in DataStructures
         while integrator.tdir * integrator.t < first(integrator.opts.tstops)
             tstop = integrator.tdir * first(integrator.opts.tstops)
@@ -1905,14 +1916,9 @@ function DiffEqBase.solve!(
         handle_tstop!(integrator)
     end
 
-    integrator.opts.finalizing = true
-    try
-        DiffEqBase.finalize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
-    finally
-        integrator.opts.finalizing = false
-    end
+    finalize_callbacks!(integrator, can_advance)
     tend = integrator.t
-    if integrator.opts.save_end &&
+    if can_advance && integrator.opts.save_end &&
             (isempty(integrator.sol.t) || integrator.sol.t[end] != tend)
         save_value!(
             integrator.sol.u, integrator.u, uType,
@@ -1949,7 +1955,7 @@ function DiffEqBase.solve!(
         free_nonlinear_solver!(integrator)
     end
 
-    if SciMLBase.has_analytic(integrator.sol.prob.f) && calculate_error
+    if can_advance && SciMLBase.has_analytic(integrator.sol.prob.f) && calculate_error
         SciMLBase.calculate_solution_errors!(
             integrator.sol;
             timeseries_errors = integrator.opts.timeseries_errors,
@@ -1957,7 +1963,9 @@ function DiffEqBase.solve!(
         )
     end
 
-    if integrator.sol.retcode == ReturnCode.Default
+    if !can_advance && integrator.sol.retcode != ReturnCode.InitialFailure
+        integrator.sol = SciMLBase.solution_new_retcode(integrator.sol, ReturnCode.InitialFailure)
+    elseif integrator.sol.retcode == ReturnCode.Default
         integrator.sol = SciMLBase.solution_new_retcode(
             integrator.sol,
             interpret_sundials_retcode(integrator.flag)
@@ -2114,24 +2122,42 @@ function fill_stats!(integrator::IDAIntegrator)
 end
 
 function initialize_callbacks!(integrator, initialize_save = true)
-    t = integrator.t
-    u = integrator.u
-    callbacks = integrator.opts.callback
+    u_modified = initialize_callback_state!(integrator)
+    u_modified && handle_callback_modifiers!(integrator)
+    return save_callback_initialization!(integrator, u_modified, initialize_save)
+end
+
+function initialize_callback_state!(integrator)
+    if integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
+        integrator.callbacks_pending_finalization = true
+    end
     integrator.u_modified = true
+    return initialize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
+end
 
-    u_modified = initialize!(callbacks, u, t, integrator)
+function finalize_callbacks!(integrator, can_advance)
+    if integrator isa IDAIntegrator && integrator.initializealg isa BrownFullBasicInit
+        can_advance || integrator.callbacks_pending_finalization || return nothing
+        integrator.callbacks_pending_finalization = false
+    end
+    was_finalizing = integrator.opts.finalizing
+    integrator.opts.finalizing = true
+    try
+        DiffEqBase.finalize!(integrator.opts.callback, integrator.u, integrator.t, integrator)
+    finally
+        integrator.opts.finalizing = was_finalizing
+    end
+    return nothing
+end
 
-    # if the user modifies u, we need to fix current values
-    if u_modified
-        handle_callback_modifiers!(integrator)
-
-        if initialize_save &&
-                (
-                any((c) -> c.save_positions[2], callbacks.discrete_callbacks) ||
-                    any((c) -> c.save_positions[2], callbacks.continuous_callbacks)
-            )
-            savevalues!(integrator, true)
-        end
+function save_callback_initialization!(integrator, save_modified_state, initialize_save)
+    callbacks = integrator.opts.callback
+    if initialize_save && save_modified_state &&
+            (
+            any((c) -> c.save_positions[2], callbacks.discrete_callbacks) ||
+                any((c) -> c.save_positions[2], callbacks.continuous_callbacks)
+        )
+        savevalues!(integrator, true)
     end
 
     # reset this as it is now handled so the integrators should proceed as normal
