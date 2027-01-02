@@ -206,7 +206,7 @@ function (id::SundialsInterpolation)(
     end
     # Finish each sample before the next one can reuse its destination.
     for j in eachindex(tvals)
-        if (out isa AbstractArray && !isassigned(out, j)) || out[j] isa Number
+        if (out isa AbstractArray && !isassigned(out, j)) || !(out[j] isa AbstractArray)
             out[j] = id(tvals[j], idxs, deriv, p, continuity)
         else
             id(out[j], tvals[j], idxs, deriv, p, continuity)

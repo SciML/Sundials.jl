@@ -165,6 +165,21 @@ end
     @test shared ≈ sol(times[1])
 end
 
+@testset "Scalar native interpolation into placeholder slots" begin
+    prob = ODEProblem((u, p, t) -> 5t^4, 0.0, (0.0, 1.0))
+    alg = ARKODE(Sundials.Explicit(); order = 6, dense_order = 5)
+    sol = solve(prob, alg; dt = 0.25, dense = true)
+    times = [0.37, 0.34]
+    for out in (
+            Any[nothing, nothing], Any[0.0, nothing],
+            Union{Nothing, Float64}[nothing, nothing],
+            Union{Missing, Float64}[missing, missing],
+        )
+        @test isnothing(sol(out, times))
+        @test all(i -> out[i] isa Float64 && out[i] ≈ times[i]^5, eachindex(times))
+    end
+end
+
 @testset "Native dense output after the solver advances" begin
     function oscillator!(du, u, p, t)
         du[1] = u[2]
