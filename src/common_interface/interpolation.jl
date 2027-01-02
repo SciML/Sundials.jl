@@ -185,27 +185,32 @@ function (id::SundialsInterpolation)(
         tvals, idxs, deriv, p, continuity::Symbol = :left
     )
     base = base_interpolation(id)
-    val = base(tvals, idxs, deriv, p, continuity)
-    id.t.history === nothing && return val
-    tvals isa Number && return add_correction!(val, id, tvals, idxs, deriv())
-    for j in eachindex(tvals)
-        val.u[j] = add_correction!(val.u[j], id, tvals[j], idxs, deriv())
+    if id.t.history !== nothing && !(tvals isa Number)
+        # A correction can promote the result beyond the saved state type.
+        vals = map(t -> id(t, idxs, deriv, p, continuity), tvals)
+        return DiffEqArray(vals, tvals)
     end
-    return val
+    val = base(tvals, idxs, deriv, p, continuity)
+    return add_correction!(val, id, tvals, idxs, deriv())
 end
 
 function (id::SundialsInterpolation)(
         out, tvals, idxs, deriv, p, continuity::Symbol = :left
     )
     base = base_interpolation(id)
-    ret = base(out, tvals, idxs, deriv, p, continuity)
-    id.t.history === nothing && return ret
+    id.t.history === nothing && return base(out, tvals, idxs, deriv, p, continuity)
     if tvals isa Number
+        ret = base(out, tvals, idxs, deriv, p, continuity)
         add_correction!(out, id, tvals, idxs, deriv(), true)
-    else
-        for j in eachindex(tvals)
-            out[j] = add_correction!(out[j], id, tvals[j], idxs, deriv())
+        return ret
+    end
+    # Finish each sample before the next one can reuse its destination.
+    for j in eachindex(tvals)
+        if (out isa AbstractArray && !isassigned(out, j)) || out[j] isa Number
+            out[j] = id(tvals[j], idxs, deriv, p, continuity)
+        else
+            id(out[j], tvals[j], idxs, deriv, p, continuity)
         end
     end
-    return ret
+    return nothing
 end

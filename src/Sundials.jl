@@ -6,6 +6,7 @@ using DiffEqBase: DiffEqBase, get_tstops, get_tstops_array, initialize!, isinpla
     DEVerbosity
 using SciMLLogging: SciMLLogging, Standard, @SciMLMessage
 using SciMLBase: SciMLBase
+using RecursiveArrayTools: DiffEqArray
 using SciMLOperators: AbstractSciMLOperator, update_coefficients!
 
 # The SciML common interface that Sundials reexports (see the second `export` below), so

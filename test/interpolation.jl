@@ -147,6 +147,22 @@ end
     @test sol(t, Val{3}) ≈ [60t^2]
     @test ForwardDiff.derivative(x -> sol(x, Val{3}), t) ≈ [120t]
     @test ForwardDiff.derivative(x -> sol(x, Val{3}; idxs = [1]), t) ≈ [120t]
+
+    times = [0.37, 0.34]
+    @test sol(times, Val{3}).u ≈ [[60x^2] for x in times]
+    batch(x) = [x, x - 0.03]
+    @test ForwardDiff.derivative(x -> sum(first, sol(batch(x), Val{3}).u), times[1]) ≈ 85.2
+    @test ForwardDiff.derivative(x -> sum(sol(batch(x), Val{3}; idxs = 1).u), times[1]) ≈ 85.2
+
+    buffers = (zeros(1), zeros(1))
+    @test isnothing(sol(buffers, times))
+    @test first.(collect(buffers)) ≈ times .^ 5
+    output = zeros(2)
+    sol((view(output, 1:1), view(output, 2:2)), times)
+    @test output ≈ times .^ 5
+    shared = zeros(1)
+    sol([shared, shared], fill(times[1], 2))
+    @test shared ≈ sol(times[1])
 end
 
 @testset "Native dense output after the solver advances" begin
