@@ -474,6 +474,7 @@ function DiffEqBase.reinit!(
     if erase_sol
         resize!(integrator.sol.u, 0)
         resize!(integrator.sol.t, 0)
+        empty!(integrator.sol.interp.du)
     end
 
     integrator.u_modified = false
@@ -491,6 +492,20 @@ function DiffEqBase.reinit!(
             else
                 u_initial = integrator.u[integrator.opts.save_idxs]
                 integrator.sol.u[1] = u_initial
+            end
+            if integrator isa IDAIntegrator
+                save_derivative!(integrator, typeof(integrator.sol.prob.du0))
+            elseif integrator.opts.dense
+                # There is no current step to interpolate immediately after ReInit.
+                # Evaluate the initial slope just as we do in __init.
+                du = similar(integrator.u)
+                integrator.f(du, integrator.u, integrator.p, t0)
+                uType = typeof(integrator.sol.prob.u0)
+                slopes = integrator.sol.interp.du
+                save_value!(
+                    slopes, du, uType <: Number ? eltype(slopes) : uType,
+                    integrator.opts.save_idxs, false
+                )
             end
         end
         if integrator.sol.u_analytic !== nothing
