@@ -180,6 +180,50 @@ end
     end
 end
 
+@testset "Reusing native output without modifying saved states" begin
+    erk6 = ARKODE(Sundials.Explicit(); order = 6, dense_order = 5)
+    prob = ODEProblem((du, u, p, t) -> fill!(du, 1.0), [0.0], (0.0, 1.0))
+    scalar = ODEProblem((u, p, t) -> 1.0, 0.0, (0.0, 1.0))
+    for alg in (CVODE_Adams(), erk6)
+        sol = solve(prob, alg; dt = 0.25, dense = true)
+        saved = deepcopy(sol.u)
+        times = sol.t[1:2]
+        out = Vector{Vector{Float64}}(undef, 2)
+        sol(out, times)
+        @test out == saved[1:2]
+        sol(out, reverse(times))
+        @test out == reverse(saved[1:2])
+        @test sol.u == saved
+        @test sol(times[1]) == saved[1]
+        sol(out, [0.34, 0.37])
+        @test sol.u == saved
+
+        batch = sol(times).u
+        sol(batch, reverse(times))
+        @test batch == reverse(saved[1:2])
+        @test sol.u == saved
+
+        mixed = Vector{Any}(undef, 2)
+        sol(mixed, [0.34, 0.37])
+        @test all(x -> x isa Vector, mixed)
+        solve(scalar, alg; dense = true)(mixed, [0.34, 0.37])
+        @test all(x -> x isa Float64, mixed) && mixed ≈ [0.34, 0.37]
+    end
+end
+
+@testset "One-pass stop and discontinuity schedules" begin
+    prob = ODEProblem((du, u, p, t) -> fill!(du, t < 0.431 ? 1.0 : 2.0), [0.0], (0.0, 1.0))
+    for alg in (CVODE_BDF(), CVODE_Adams(), ARKODE(Sundials.Explicit(); order = 6, dense_order = 5))
+        reference = solve(prob, alg; dense = true, d_discontinuities = [0.431])
+        stops = Iterators.filter(isfinite, Iterators.Stateful([0.431]))
+        sol = solve(prob, alg; dense = true, d_discontinuities = stops)
+        @test successful_retcode(sol)
+        @test 0.431 in sol.t
+        @test sol.u[end] == reference.u[end]
+        @test SciMLBase.interp_summary(sol.interp) == SciMLBase.interp_summary(reference.interp)
+    end
+end
+
 @testset "Native dense output after the solver advances" begin
     function oscillator!(du, u, p, t)
         du[1] = u[2]

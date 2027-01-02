@@ -145,7 +145,6 @@ function add_correction!(val, id::SundialsInterpolation, tval, idxs, deriv::Val{
     t = grid.base.t
     i = max(2, searchsortedfirst(t, tval; rev = t[end] < t[1]))
     i - 1 <= length(history.steps) || return val
-    # Saved states can be returned by reference.
     D == 0 && (tval == t[i] || tval == t[i - 1]) && return val
     q, offset = history.steps[i - 1]
     (q == 0 || q == 3) && return val
@@ -181,13 +180,24 @@ function base_interpolation(id::SundialsInterpolation)
     return id.sensitivitymode ? SciMLBase.enable_interpolation_sensitivitymode(base) : base
 end
 
+# A batch can be reused as a destination for another query. At a saved
+# time the scalar interpolator may return the saved state itself.
+function batch_sample(id, t, idxs, deriv, p, continuity)
+    val = id(t, idxs, deriv, p, continuity)
+    if deriv === Val{0} && idxs === nothing && val isa AbstractArray
+        ts = id.t
+        insorted(t, ts; rev = ts[end] < ts[1]) && return copy(val)
+    end
+    return val
+end
+
 function (id::SundialsInterpolation)(
         tvals, idxs, deriv, p, continuity::Symbol = :left
     )
     base = base_interpolation(id)
     if id.t.history !== nothing && !(tvals isa Number)
         # A correction can promote the result beyond the saved state type.
-        vals = map(t -> id(t, idxs, deriv, p, continuity), tvals)
+        vals = map(t -> batch_sample(id, t, idxs, deriv, p, continuity), tvals)
         return DiffEqArray(vals, tvals)
     end
     val = base(tvals, idxs, deriv, p, continuity)
@@ -206,8 +216,9 @@ function (id::SundialsInterpolation)(
     end
     # Finish each sample before the next one can reuse its destination.
     for j in eachindex(tvals)
-        if (out isa AbstractArray && !isassigned(out, j)) || !(out[j] isa AbstractArray)
-            out[j] = id(tvals[j], idxs, deriv, p, continuity)
+        if eltype(id.u) <: Number || (out isa AbstractArray && !isassigned(out, j)) ||
+                !(out[j] isa AbstractArray)
+            out[j] = batch_sample(id, tvals[j], idxs, deriv, p, continuity)
         else
             id(out[j], tvals[j], idxs, deriv, p, continuity)
         end
